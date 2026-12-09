@@ -83,7 +83,11 @@ async function pokusaj(radnja) {
 const greska = e => new GreskaSkladista(e?.code === 'quota_exceeded' ? NEMA_MESTA
   : `Čuvanje nije uspelo (${e?.code || e?.message || e}). Proveri vezu i pokušaj ponovo.`);
 
-const polja = k => ({ r: k.r, pitanje: k.pitanje, odgovor: k.odgovor, ef: k.ef, razmak: k.razmak, ponavljanja: k.ponavljanja, sledeci: k.sledeci });
+// Polja kartice za bazu. br: broj ispitnog pitanja; van: odgovor nije iz gradiva. Nedefinisana se ne upisuju.
+const polja = k => Object.fromEntries(Object.entries({
+  r: k.r, pitanje: k.pitanje, odgovor: k.odgovor, ef: k.ef, razmak: k.razmak, ponavljanja: k.ponavljanja, sledeci: k.sledeci,
+  br: k.br, van: k.van,
+}).filter(([, v]) => v !== undefined));
 
 export async function ucitaj() {
   const snimak = await db.collection(`data/users/${korisnik}`).get();
