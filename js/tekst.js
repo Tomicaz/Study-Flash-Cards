@@ -54,7 +54,20 @@ export function redoviStrane(items) {
 const kljucIvice = t => t.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim();
 const samoBrojStrane = t => /^[\s\-–—|.]*((strana|str\.|page|p\.)\s*)?(\d{1,4}|[ivxlcdm]{1,7})(\s*(\/|od|of)\s*\d{1,4})?[\s\-–—|.]*$/i.test(t);
 const linijaSadrzaja = t => /(\.\s?){5,}\s*\d*$/.test(t) || /…{2,}\s*\d*$/.test(t);
-const IVICA = 2;   // koliko redova odozgo i odozdo može biti zaglavlje ili podnožje
+const IVICA = 2;
+
+// Naslovi delova bez gradiva. Mora da bude ceo naslov (uz broj ili „Poglavlje“ ispred), da se ne izbaci npr. „Indeks
+// telesne mase“. Srpski latinicom i ćirilicom, hrvatski i engleski.
+export const BEZ_GRADIVA = new RegExp('^(\\d+[.)]?\\s*)?(' + [
+  'literatura', 'korišćena literatura', 'korištena literatura', 'bibliografija', 'reference', 'izvori', 'citirana literatura',
+  'indeks', 'indeks pojmova', 'indeks imena', 'predmetni registar', 'registar', 'registar pojmova', 'imenski registar', 'kazalo',
+  'spisak slika', 'spisak tabela', 'spisak skraćenica', 'popis slika', 'popis tablica', 'popis literature',
+  'sadržaj', 'zahvalnica', 'zahvalnost', 'o autoru', 'o autorima', 'beleška o autoru', 'beleške o autorima', 'recenzija', 'izvod iz recenzije',
+  'литература', 'коришћена литература', 'библиографија', 'референце', 'извори', 'индекс', 'регистар', 'предметни регистар',
+  'именски регистар', 'садржај', 'захвалница', 'о аутору', 'рецензија',
+  'references', 'bibliography', 'works cited', 'further reading', 'index', 'subject index', 'author index', 'contents',
+  'table of contents', 'list of figures', 'list of tables', 'acknowledgments', 'acknowledgements', 'about the author', 'about the authors',
+].join('|') + ')[.:]?$', 'iu');   // koliko redova odozgo i odozdo može biti zaglavlje ili podnožje
 
 // Najčešća veličina slova u dokumentu (po broju slova) = veličina običnog teksta.
 function velicinaTela(strane) {
@@ -156,8 +169,20 @@ export function ocistiDokument(stranePdf) {
   for (let i = konacni.length - 1; i >= 0; i--) {
     if (konacni[i].naslov && (i === konacni.length - 1 || konacni[i + 1].naslov)) konacni.splice(i, 1);
   }
-  const tekst = konacni.map(p => (p.naslov ? '## ' : '') + p.tekst.replace(/\s+/g, ' ').trim()).filter(t => t && t !== '##').join('\n');
-  return { tekst, prazneStrane, brojStrana, uklonjeno };
+  // Delovi knjige bez gradiva (literatura, indeks, registar…): izbacuju se naslov i sve do sledećeg naslova.
+  const izbaceno = [];
+  const bezGradiva = [];
+  for (let i = 0; i < konacni.length; i++) {
+    const p = konacni[i];
+    if (p.naslov && BEZ_GRADIVA.test(p.tekst.trim())) {
+      let znakova = 0, j = i + 1;
+      while (j < konacni.length && !konacni[j].naslov) znakova += konacni[j++].tekst.length;
+      izbaceno.push({ naslov: p.tekst.trim(), znakova });
+      i = j - 1;
+    } else bezGradiva.push(p);
+  }
+  const tekst = bezGradiva.map(p => (p.naslov ? '## ' : '') + p.tekst.replace(/\s+/g, ' ').trim()).filter(t => t && t !== '##').join('\n');
+  return { tekst, prazneStrane, brojStrana, uklonjeno, izbaceno };
 }
 
 // Da li je PDF upotrebljiv: odbija se ako nema teksta ili je više od polovine strana prazno (sken bez OCR-a).

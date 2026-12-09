@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stranePdf } from './pomoc.mjs';
-import { ocistiDokument, proveraOcr, podeliNaDelove, redoviStrane } from '../js/tekst.js';
+import { ocistiDokument, proveraOcr, podeliNaDelove, redoviStrane, BEZ_GRADIVA } from '../js/tekst.js';
 
 test('skripta: uklanja zaglavlja, podnožja, brojeve strana i sadržaj', async () => {
   const r = ocistiDokument(await stranePdf('skripta.pdf'));
-  assert.equal(r.brojStrana, 6);
+  assert.equal(r.brojStrana, 7);
   assert.deepEqual(r.prazneStrane, []);
   assert.ok(proveraOcr(r).ok);
   assert.doesNotMatch(r.tekst, /Biologija za prvi razred/);
@@ -13,6 +13,20 @@ test('skripta: uklanja zaglavlja, podnožja, brojeve strana i sadržaj', async (
   assert.doesNotMatch(r.tekst, /\.\.\.\./);
   assert.doesNotMatch(r.tekst, /Sadržaj/);
   assert.doesNotMatch(r.tekst, /^\d+$/m);
+});
+
+test('skripta: literatura na kraju se izbacuje i prijavljuje', async () => {
+  const r = ocistiDokument(await stranePdf('skripta.pdf'));
+  assert.doesNotMatch(r.tekst, /Literatura|Campbell|Zavod za udžbenike/);
+  assert.deepEqual(r.izbaceno.map(d => d.naslov), ['Literatura']);
+  assert.ok(r.izbaceno[0].znakova > 80);
+});
+
+test('naslovi bez gradiva: ceo naslov, ne deo', () => {
+  for (const n of ['Literatura', '12. Literatura', 'INDEKS', 'Predmetni registar', 'Литература', 'References', 'Reference:'])
+    assert.ok(BEZ_GRADIVA.test(n), n);
+  for (const n of ['Indeks telesne mase', 'Literatura u renesansi', 'Reference i pokazivači u C++'])
+    assert.ok(!BEZ_GRADIVA.test(n), n);
 });
 
 test('skripta: spaja rastavljene reči i pasus preko granice strane, prepoznaje naslove', async () => {

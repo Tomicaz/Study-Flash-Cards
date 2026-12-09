@@ -53,27 +53,20 @@ export function klijent(kljuc) {
   return new Anthropic({ apiKey: kljuc, dangerouslyAllowBrowser: true, maxRetries: 3 });
 }
 
-// Jedan deo teksta → spisak kartica { pitanje, odgovor } i potrošnja { ulaz, izlaz } u tokenima.
-export async function karticeZaDeo(api, { modelId, gustina, deo, izvor, signal }) {
-  const m = model(modelId);
+function zahtevZaDeo(m, { gustina, deo, izvor }) {
   const sadrzaj = `Izvor: ${izvor}${deo.naslov ? `\nPoglavlje: ${deo.naslov}` : ''}\n${GUSTINE[gustina] || GUSTINE.srednje}\n\n<tekst>\n${deo.tekst}\n</tekst>`;
-  const zahtev = {
+  return {
     model: m.id,
     max_tokens: 32000,
     system: SISTEM,
     messages: [{ role: 'user', content: sadrzaj }],
-    output_config: { effort: 'medium', format: { type: 'json_schema', schema: SEMA } },
+    // Razmišljanje se plaća kao izlaz (5× skuplje od ulaza). Za kartice iz gotovog teksta dovoljno je „low“.
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: SEMA } },
   };
-  let poruka;
-  try {
-    // Opus i Sonnet: ako bezbednosni filter odbije deo (npr. medicina, hemija), API sam ponavlja zahtev drugim modelom.
-    const tok = m.rezerva
-      ? api.beta.messages.stream({ ...zahtev, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal })
-      : api.messages.stream(zahtev, { signal });
-    poruka = await tok.finalMessage();
-  } catch (e) {
-    throw prevedi(e);
-  }
+}
+
+// Poruka Claude-a → kartice; greška (GreskaClaude) ako je odbijena, prekinuta ili neispravna.
+function karticeIzPoruke(poruka) {
   const potrosnja = { ulaz: poruka.usage?.input_tokens || 0, izlaz: poruka.usage?.output_tokens || 0 };
   if (poruka.stop_reason === 'refusal') throw Object.assign(new GreskaClaude('Claude je odbio ovaj deo teksta (bezbednosni filter). Deo je preskočen.'), { potrosnja });
   if (poruka.stop_reason === 'max_tokens') throw Object.assign(new GreskaClaude('Odgovor za ovaj deo je bio predugačak i prekinut je. Deo je preskočen; probajte manju gustinu.'), { potrosnja });
@@ -85,6 +78,69 @@ export async function karticeZaDeo(api, { modelId, gustina, deo, izvor, signal }
       .map(k => ({ pitanje: k.pitanje.trim(), odgovor: k.odgovor.trim() })),
     potrosnja,
   };
+}
+
+// Odmah: jedan deo teksta → spisak kartica { pitanje, odgovor } i potrošnja { ulaz, izlaz } u tokenima.
+export async function karticeZaDeo(api, { modelId, gustina, deo, izvor, signal }) {
+  const m = model(modelId);
+  const zahtev = zahtevZaDeo(m, { gustina, deo, izvor });
+  let poruka;
+  try {
+    // Opus i Sonnet: ako bezbednosni filter odbije deo (npr. medicina, hemija), API sam ponavlja zahtev drugim modelom.
+    const tok = m.rezerva
+      ? api.beta.messages.stream({ ...zahtev, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal })
+      : api.messages.stream(zahtev, { signal });
+    poruka = await tok.finalMessage();
+  } catch (e) {
+    throw prevedi(e);
+  }
+  return karticeIzPoruke(poruka);
+}
+
+// ---------- Batch: upola cene, rezultat za nekoliko minuta do nekoliko sati (najviše 24 h) ----------
+// Batch ne prima `fallbacks`, pa deo koji bezbednosni filter odbije ostaje preskočen.
+
+export async function posaljiBatch(api, { modelId, gustina, delovi, izvor }) {
+  const m = model(modelId);
+  try {
+    return await api.messages.batches.create({
+      requests: delovi.map((deo, i) => ({ custom_id: `deo-${i}`, params: zahtevZaDeo(m, { gustina, deo, izvor }) })),
+    });
+  } catch (e) { throw prevedi(e); }
+}
+
+export async function stanjeBatcha(api, id) {
+  try { return await api.messages.batches.retrieve(id); } catch (e) { throw prevedi(e); }
+}
+
+export async function otkaziBatch(api, id) {
+  try { return await api.messages.batches.cancel(id); } catch (e) { throw prevedi(e); }
+}
+
+// Rezultati završenog batch-a, po redu delova: { kartice, potrosnja, preskoceni: ['deo 3: …'] }.
+export async function rezultatiBatcha(api, id) {
+  const poDelu = [];
+  const potrosnja = { ulaz: 0, izlaz: 0 };
+  const preskoceni = [];
+  try {
+    for await (const r of await api.messages.batches.results(id)) {
+      const i = Number(r.custom_id.replace('deo-', ''));
+      if (r.result.type === 'succeeded') {
+        try {
+          const rez = karticeIzPoruke(r.result.message);
+          poDelu[i] = rez.kartice;
+          potrosnja.ulaz += rez.potrosnja.ulaz; potrosnja.izlaz += rez.potrosnja.izlaz;
+        } catch (e) {
+          if (e.potrosnja) { potrosnja.ulaz += e.potrosnja.ulaz; potrosnja.izlaz += e.potrosnja.izlaz; }
+          preskoceni.push(`deo ${i + 1}: ${e.message}`);
+        }
+      } else {
+        const zasto = { errored: `greška (${r.result.error?.error?.message || r.result.error?.type || 'nepoznata'})`, canceled: 'otkazan', expired: 'isteklo vreme (24 h)' }[r.result.type] || r.result.type;
+        preskoceni.push(`deo ${i + 1}: ${zasto}.`);
+      }
+    }
+  } catch (e) { throw prevedi(e); }
+  return { kartice: poDelu.flat().filter(Boolean), potrosnja, preskoceni };
 }
 
 function prevedi(e) {
@@ -101,11 +157,13 @@ function prevedi(e) {
   return new GreskaClaude(String(e?.message || e));
 }
 
-// Procena cene u dolarima: ceo tekst + uputstva na ulazu, a kartice na izlazu (oko 40% ulaza, sa razmišljanjem modela).
-export function procenaCene(modelId, tokenaTeksta, brojDelova) {
+// Procena cene u dolarima: ceo tekst + uputstva na ulazu, a kartice na izlazu.
+// Batch je upola cene (popust 0,5).
+export const BATCH_POPUST = 0.5;
+export function procenaCene(modelId, tokenaTeksta, brojDelova, popust = 1) {
   const m = model(modelId);
   const ulaz = tokenaTeksta + brojDelova * 500;
-  const izlaz = Math.round(tokenaTeksta * 0.4);
-  return (ulaz * m.ulaz + izlaz * m.izlaz) / 1e6;
+  const izlaz = Math.round(tokenaTeksta * 0.3);   // kartice + razmišljanje na nivou „low“
+  return (ulaz * m.ulaz + izlaz * m.izlaz) / 1e6 * popust;
 }
-export const cena = (modelId, { ulaz, izlaz }) => (ulaz * model(modelId).ulaz + izlaz * model(modelId).izlaz) / 1e6;
+export const cena = (modelId, { ulaz, izlaz }, popust = 1) => (ulaz * model(modelId).ulaz + izlaz * model(modelId).izlaz) / 1e6 * popust;
