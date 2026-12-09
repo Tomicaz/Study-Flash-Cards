@@ -6,7 +6,7 @@ import { MODELI, model, karticeZaDeo, dopuniOdgovore, izvuciPitanja, GreskaClaud
 import { procitajFajlove } from './fajlovi.js';
 import { pdfPitanja } from './pdf-izvoz.js';
 import { novaKartica, oceni, redZaUcenje, opisRazmaka, OCENE } from './ucenje.js';
-import { povezi, ucitaj, sviSpilovi, nadji, predmeti, napraviSpil, izmeniPredmet, izmeniIzvor, rezervnaKopija, vratiKopiju, sviSkupovi, nadjiSkup, sacuvajSkup, obrisiSkup, svoGradivo, sacuvajGradivo, procitajGradivo, obrisiGradivo, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv } from './skladiste.js';
+import { povezi, ucitaj, sviSpilovi, nadji, predmeti, napraviSpil, izmeniPredmet, izmeniIzvor, rezervnaKopija, vratiKopiju, jeVlasnik, deljeniSpiskovi, noveZaMene, dodajSebi, sviSkupovi, nadjiSkup, sacuvajSkup, obrisiSkup, svoGradivo, sacuvajGradivo, procitajGradivo, obrisiGradivo, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv } from './skladiste.js';
 
 const $ = id => document.getElementById(id);
 const MAX_TOKENA_PO_DELU = 8000;   // jedan deo = jedan zahtev Claude-u; manji delovi = ujednačenije kartice
@@ -59,8 +59,13 @@ async function pokreni() {
   prikaziSkupove();
   $('preuzmiTekst').hidden = !downloads;
   $('gostNapomena').hidden = !gost;
+  $('vlasnikNapomena').hidden = !jeVlasnik();
+  if (jeVlasnik()) {
+    $('gradivoNapomena').textContent = 'Sređen tekst svakog učitanog PDF-a se čuva ovde, na tvom Claude nalogu, i vide ga svi kojima podeliš aplikaciju.';
+    $('cuvanjeNapomena').textContent = 'Kartice i napredak se čuvaju na tvom Claude nalogu, pa su isti na svakom uređaju. Kartice (bez napretka) vide i oni kojima podeliš aplikaciju. Izvoz u CSV (pitanje;odgovor) služi za prenos u Anki ili Quizlet, a rezervna kopija čuva sve: špilove sa napretkom, gradivo i ispitna pitanja.';
+  }
   if (gost) {
-    $('gdeGradivo').textContent = 'samo u ovom browseru';
+    $('gradivoNapomena').textContent = 'Sređen tekst svakog PDF-a koji učitaš čuva se ovde, samo u ovom browseru; vidiš ga samo ti.';
     $('cuvanjeNapomena').textContent = 'Kartice i napredak se čuvaju samo u ovom browseru; ne vidi ih niko drugi. Izvoz u CSV (pitanje;odgovor) služi za prenos u Anki ili Quizlet, a rezervna kopija čuva sve: špilove sa napretkom, gradivo i ispitna pitanja.';
   }
   if (!sample) poruka($('pdfPoruka'), 'Claude nije dostupan u ovom prikazu, pa se kartice ne mogu praviti. Učenje i uvoz CSV-a rade.', 'warn');
@@ -189,7 +194,7 @@ function prikaziGradivo() {
     const predmet = sviSpilovi().find(s => s.izvor?.pdf === g.id && s.predmet)?.predmet;
     const datum = new Date(g.sacuvano).toLocaleDateString('sr-RS');
     li.querySelector('.ime').append(g.ime, Object.assign(document.createElement('small'), {
-      textContent: `${predmet ? predmet + ', ' : ''}${broj(g.brojStrana)} str., sačuvano ${datum}`,
+      textContent: `${predmet ? predmet + ', ' : ''}${broj(g.brojStrana)} str., sačuvano ${datum}${g.moje ? '' : ', od vlasnika aplikacije'}`,
     }));
     const otvori = Object.assign(document.createElement('button'), { type: 'button', className: 'btn plava', textContent: 'Otvori' });
     otvori.addEventListener('click', async () => {
@@ -214,7 +219,7 @@ function prikaziGradivo() {
       obrisiGradivo(g.id).catch(e => poruka($('gradivoPoruka'), e.message, 'err'));
       prikaziGradivo();
     });
-    li.querySelector('.dugmad').append(otvori, obrisi);
+    li.querySelector('.dugmad').append(otvori, ...(g.moje ? [obrisi] : []));   // vlasnikovo gradivo briše samo vlasnik
     return li;
   }));
 }
@@ -501,7 +506,7 @@ function prikaziSkupove() {
     li.className = 'stavka';
     li.innerHTML = '<div class="ime"></div><div class="dugmad"></div>';
     li.querySelector('.ime').append(sk.naziv, Object.assign(document.createElement('small'), {
-      textContent: `${sk.predmet ? sk.predmet + ', ' : ''}${broj(sk.pitanja.length)} ${sk.pitanja.length % 10 === 1 && sk.pitanja.length % 100 !== 11 ? 'pitanje' : 'pitanja'}`,
+      textContent: `${sk.predmet ? sk.predmet + ', ' : ''}${broj(sk.pitanja.length)} ${sk.pitanja.length % 10 === 1 && sk.pitanja.length % 100 !== 11 ? 'pitanje' : 'pitanja'}${sk.moje ? '' : ', od vlasnika aplikacije'}`,
     }));
     const dugme = (tekst, boja, radnja) => {
       const b = Object.assign(document.createElement('button'), { type: 'button', className: `btn ${boja}`, textContent: tekst });
@@ -509,7 +514,7 @@ function prikaziSkupove() {
       li.querySelector('.dugmad').append(b);
     };
     dugme('Pitanja', 'ljubicasta', () => otvoriSkup(sk));
-    dugme('Obriši', 'crvena', b => {
+    if (sk.moje) dugme('Obriši', 'crvena', b => {
       if (!b.dataset.potvrda) {
         b.dataset.potvrda = '1';
         b.textContent = 'Sigurno obriši?';
@@ -551,7 +556,8 @@ $('pitanjaRucno').addEventListener('click', () => { poruka($('pitanjaPoruka'), '
 $('skupSacuvaj').addEventListener('click', async () => {
   const pitanja = pitanjaIzPolja();
   if (!pitanja.length) { poruka($('pitanjaPoruka'), 'Upiši bar jedno pitanje.', 'err'); return; }
-  const stari = nadjiSkup(skupUIzmeni);
+  // Tuđi (vlasnikov) skup se ne menja: izmena se čuva kao korisnikov nov skup.
+  const stari = nadjiSkup(skupUIzmeni)?.moje ? nadjiSkup(skupUIzmeni) : null;
   $('skupSacuvaj').disabled = true;
   try {
     const skup = await sacuvajSkup({ ...(stari || {}), naziv: $('skupNaziv').value.trim() || 'Ispitna pitanja', predmet: $('skupPredmet').value.trim(), pitanja });
@@ -603,6 +609,7 @@ function prikaziSpilove() {
   const spilovi = sviSpilovi();
   const lista = $('spilovi');
   lista.replaceChildren();
+  prikaziDeljeneSpilove();
   if (!spilovi.length) {
     const li = document.createElement('li');
     li.className = 'prazno';
@@ -617,6 +624,35 @@ function prikaziSpilove() {
     if (redosled.length > 1 || predmet) lista.append(Object.assign(document.createElement('li'), { className: 'grupa', textContent: predmet || 'Bez predmeta' }));
     for (const s of grupe.get(predmet)) lista.append(redSpila(s));
   }
+}
+
+// Vlasnikovi špilovi (za ostale): „Dodaj sebi“ pravi korisnikov špil sa njegovim napretkom; posle se dodaju samo nove kartice.
+function prikaziDeljeneSpilove() {
+  const lista = deljeniSpiskovi();
+  $('odVlasnika').hidden = !lista.length;
+  $('odVlasnikaLista').replaceChildren(...lista.map(d => {
+    const li = document.createElement('li');
+    li.className = 'stavka';
+    li.innerHTML = '<div class="ime"></div><div class="dugmad"></div>';
+    li.querySelector('.ime').append(d.naziv, Object.assign(document.createElement('small'), {
+      textContent: [d.predmet, kartica(d.kartice.length), d.pitanja && `ispitna pitanja „${d.pitanja.naziv}“`].filter(Boolean).join(', '),
+    }));
+    const nove = noveZaMene(d);
+    const b = Object.assign(document.createElement('button'), {
+      type: 'button', className: `btn ${nove === 0 ? '' : 'zelena'}`, disabled: nove === 0,
+      textContent: nove === null ? 'Dodaj sebi' : nove ? `Dodaj nove (${broj(nove)})` : 'Dodato',
+    });
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      try {
+        const n = await dodajSebi(d);
+        poruka($('spiloviPoruka'), `Dodato u tvoje špilove: ${kartica(n)} iz „${d.naziv}“.`, 'ok');
+      } catch (e) { poruka($('spiloviPoruka'), e.message, 'err'); }
+      prikaziSpilove();
+    });
+    li.querySelector('.dugmad').append(b);
+    return li;
+  }));
 }
 
 function redSpila(s) {

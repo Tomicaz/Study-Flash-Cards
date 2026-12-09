@@ -55,7 +55,7 @@
     <div id="gradivo" hidden>
       <h3 style="margin-top:0">Sačuvano gradivo</h3>
       <ul class="spilovi" id="gradivoLista"></ul>
-      <p class="note">Sređen tekst svakog učitanog PDF-a se čuva ovde, <span id="gdeGradivo">na tvom Claude nalogu</span>; niko drugi ga ne vidi.</p>
+      <p class="note" id="gradivoNapomena">Sređen tekst svakog učitanog PDF-a se čuva ovde, na tvom Claude nalogu; niko drugi ga ne vidi.</p>
       <h3>Ili novi PDF</h3>
     </div>
     <div id="gradivoPoruka" class="msg" hidden></div>
@@ -154,6 +154,12 @@
   <section class="card" data-boja="zelena">
     <h2><span class="step">3</span>Špilovi</h2>
     <div id="gostNapomena" class="msg warn" style="margin-bottom:14px" hidden>Koristiš aplikaciju kao gost: špilovi, napredak, gradivo i ispitna pitanja se čuvaju samo u ovom browseru, na ovom uređaju, i ne zauzimaju ničiji Claude nalog. Browser ume da ih obriše (naročito na iPhone-u), zato povremeno sačuvaj rezervnu kopiju; ona služi i za prenos na drugi uređaj.</div>
+    <div id="vlasnikNapomena" class="msg" style="margin-bottom:14px" hidden>Ti si vlasnik aplikacije: tvoje gradivo, ispitna pitanja i špilovi (bez tvog napretka u učenju) vidljivi su svima kojima podeliš aplikaciju. Oni mogu da ih koriste i dodaju sebi, ali ne i da ih menjaju; ono što oni dodaju vide samo oni.</div>
+    <div id="odVlasnika" hidden>
+      <h3 style="margin-top:0">Od vlasnika aplikacije</h3>
+      <ul class="spilovi" id="odVlasnikaLista"></ul>
+      <h3>Moji špilovi</h3>
+    </div>
     <ul class="spilovi" id="spilovi"></ul>
     <div class="red" style="margin-top:12px">
       <label class="filebtn">Uvezi CSV<input type="file" id="uvozCsv" accept=".csv,.tsv,.txt,text/csv"></label>

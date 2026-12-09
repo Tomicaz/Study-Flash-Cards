@@ -11,6 +11,13 @@
 // Ispitna:  data/users/<id>/ispitna/skupovi/<id>     { naziv, predmet, dodato, pitanja: [tekst…] }
 // Kartice su u dokumentima po 200 (dokument sme najviše 256 KiB), pa ocena kartice upisuje samo nju.
 //
+// Deljeno: ono što doda VLASNIK aplikacije vide svi kojima je podelio aplikaciju (pravilo baze: deljeno/ čita svako,
+// piše samo vlasnik). Ono što dodaju drugi ostaje samo njima.
+// deljeno/gradivo/knjige/<id>(/tekst/<n>)    vlasnikovo gradivo (umesto u njegovom privatnom delu)
+// deljeno/ispitna/skupovi/<id>               vlasnikova ispitna pitanja
+// deljeno/spilovi/spisak/<id>(/kartice/<n>)  ogledalo vlasnikovih špilova BEZ napretka: { naziv, predmet, napravljen,
+//                                            delova, pitanja }; gost ga „doda sebi“ i uči sa svojim napretkom.
+//
 // Ova strana je jedini izvor istine dok je otvorena: svaka izmena prvo menja špilove u memoriji, pa se upisuje u bazu,
 // i to jedan upis za drugim po dokumentu. Zato pravljenje kartica, učenje, uvoz i izmena ne gaze jedno drugo.
 import { novaKartica } from './ucenje.js';
@@ -22,6 +29,9 @@ let spilovi = [];   // [{ id, naziv, predmet, napravljen, izvor, kartice: [{ id,
 let zapamceniPredmeti = [];
 let gradivo = [];   // [{ id, ime, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }], bez teksta
 let skupovi = [];   // ispitna pitanja: [{ id, naziv, predmet, dodato, pitanja }]
+// Gradivo i skupovi nose i { deljeno: u deljenom delu baze, moje: korisnik sme da ih menja i briše }.
+let zajednicka = null, vlasnik = false;   // baza artifakta (za deljeno) i da li je korisnik vlasnik aplikacije
+let deljeniSpilovi = [];   // za ne-vlasnike: vlasnikovi špilovi bez napretka
 const PODESAVANJA = 'podesavanja', GRADIVO = 'gradivo', ISPITNA = 'ispitna', PROBA = 'proba';   // u kolekciji špilova; nisu špilovi
 const ZNAKOVA_PO_DOKUMENTU = 100000;   // ćirilica je 2 bajta po znaku, pa dokument ostaje ispod 256 KiB
 
@@ -33,6 +43,8 @@ const NEMA_MESTA = 'Baza aplikacije je puna. Izvezi i obriši špil koji ti ne t
 export async function povezi(claude) {
   if (!claude?.use) return false;
   const [d, u] = await Promise.all([claude.use('db'), claude.use('user')]);
+  zajednicka = d;
+  vlasnik = !!(d && await u?.isOwner?.());
   const id = d && u ? await u.id() : null;
   if (id && await smePisati(d, u, id)) { db = d; korisnik = id; return 'nalog'; }
   try { db = await lokalnaBaza(); } catch { return false; }
@@ -58,9 +70,14 @@ async function smePisati(d, u, id) {
 
 const spilRef = id => db.collection(`data/users/${korisnik}`).doc(id);
 const podesavanjaRef = () => spilRef(PODESAVANJA);
-const knjigaRef = id => spilRef(GRADIVO).collection('knjige').doc(id);
-const tekstRef = (id, n) => knjigaRef(id).collection('tekst').doc(String(n));
-const skupoviRef = () => spilRef(ISPITNA).collection('skupovi');
+const deljenoRef = ime => zajednicka.doc(`deljeno/${ime}`);
+const knjigeKol = deljeno => (deljeno ? deljenoRef('gradivo') : spilRef(GRADIVO)).collection('knjige');
+const knjigaRef = (id, deljeno) => knjigeKol(deljeno).doc(id);
+const tekstRef = (id, n, deljeno) => knjigaRef(id, deljeno).collection('tekst').doc(String(n));
+const skupoviKol = deljeno => (deljeno ? deljenoRef('ispitna') : spilRef(ISPITNA)).collection('skupovi');
+const ogledaloRef = id => deljenoRef('spilovi').collection('spisak').doc(id);
+const ogledaloDeoRef = (id, n) => ogledaloRef(id).collection('kartice').doc(String(n));
+const deliSe = () => vlasnik && !!zajednicka;   // vlasnikovo ide u deljeni deo
 const deoRef = (id, n) => spilRef(id).collection('kartice').doc(String(n));
 
 // Jedan upis za drugim po dokumentu (baza traži da se upisi u isti dokument ne preklapaju).
@@ -89,12 +106,26 @@ const polja = k => Object.fromEntries(Object.entries({
   br: k.br, van: k.van,
 }).filter(([, v]) => v !== undefined));
 
+const procitajSve = async (kol, dodatno) => (await kol.get()).docs.map(d => ({ ...d.data(), id: d.id, ...dodatno }));
+
 export async function ucitaj() {
   const snimak = await db.collection(`data/users/${korisnik}`).get();
   zapamceniPredmeti = snimak.docs.find(d => d.id === PODESAVANJA)?.data().predmeti || [];
-  gradivo = (await spilRef(GRADIVO).collection('knjige').get()).docs.map(d => ({ ...d.data(), id: d.id }))
+  const privatnoGradivo = await procitajSve(knjigeKol(false), { deljeno: false, moje: true });
+  const privatniSkupovi = await procitajSve(skupoviKol(false), { deljeno: false, moje: true });
+  let deljenoGradivo = [], deljeniSkupovi = [];
+  deljeniSpilovi = [];
+  if (zajednicka) {
+    try {
+      deljenoGradivo = await procitajSve(knjigeKol(true), { deljeno: true, moje: vlasnik });
+      deljeniSkupovi = await procitajSve(skupoviKol(true), { deljeno: true, moje: vlasnik });
+      if (!vlasnik) deljeniSpilovi = await ucitajOgledala();
+    } catch { /* deljeni deo nije dostupan (npr. odjavljen korisnik): radi se bez njega */ }
+  }
+  gradivo = [...deljenoGradivo, ...privatnoGradivo.filter(g => !deljenoGradivo.some(x => x.id === g.id))]
     .sort((a, b) => b.sacuvano - a.sacuvano);
-  skupovi = (await skupoviRef().get()).docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => b.dodato - a.dodato);
+  skupovi = [...deljeniSkupovi, ...privatniSkupovi.filter(sk => !deljeniSkupovi.some(x => x.id === sk.id))]
+    .sort((a, b) => b.dodato - a.dodato);
   spilovi = await Promise.all(snimak.docs.filter(d => ![PODESAVANJA, GRADIVO, ISPITNA, PROBA].includes(d.id)).map(async d => {
     const delovi = await spilRef(d.id).collection('kartice').get();
     const kartice = delovi.docs.flatMap(deo => Object.entries(deo.data().kartice || {})
@@ -104,7 +135,97 @@ export async function ucitaj() {
     return { id: d.id, naziv, predmet, napravljen, izvor, kartice };
   }));
   spilovi.sort((a, b) => b.napravljen - a.napravljen);
+  if (deliSe()) await uskladiDeljeno();
   return spilovi;
+}
+
+// Vlasnik: ono što je pre deljenja bilo u njegovom privatnom delu prelazi u deljeni, a ogledala špilova se usklade.
+async function uskladiDeljeno() {
+  for (const g of gradivo.filter(g => !g.deljeno)) {
+    const tekst = await procitajGradivo(g.id);
+    await sacuvajGradivo(g.id, tekst, g);   // vlasniku ide u deljeni deo
+    await obrisiGradivoIz({ ...g, deljeno: false });
+  }
+  for (const sk of skupovi.filter(sk => !sk.deljeno)) {
+    await sacuvajSkup(sk);
+    await upisi(skupoviKol(false).doc(sk.id), () => skupoviKol(false).doc(sk.id).delete());
+  }
+  const ogledala = await procitajSve(deljenoRef('spilovi').collection('spisak'));
+  for (const s of spilovi) if (s.kartice.length && !ogledala.some(o => o.id === s.id)) zakaziOgledalo(s, 0);
+  for (const o of ogledala) if (!nadji(o.id)) await upisiOgledalo({ id: o.id, kartice: [] }, o.delova || 0);
+}
+
+// ---------- Ogledala vlasnikovih špilova (za goste) ----------
+
+const zakazana = new Map();
+// Posle izmene špila ogledalo se upisuje sa malim zakašnjenjem, jednom za niz izmena (npr. dok Claude pravi kartice).
+function zakaziOgledalo(spil, posle = 1500) {
+  if (!deliSe()) return;
+  clearTimeout(zakazana.get(spil.id));
+  zakazana.set(spil.id, setTimeout(() => {
+    zakazana.delete(spil.id);
+    ogledaloRef(spil.id).get().then(st => upisiOgledalo(spil, st.exists ? st.data().delova || 0 : 0)).catch(() => {});
+  }, posle));
+}
+
+// Kartice bez napretka, po 200 u dokumentu; obrisan ili prazan špil briše ogledalo.
+async function upisiOgledalo(spil, stariDelova) {
+  const ziv = nadji(spil.id) && spil.kartice.length;
+  const delova = ziv ? Math.ceil(spil.kartice.length / PO_DOKUMENTU) : 0;
+  const javno = k => Object.fromEntries(Object.entries({ r: k.r, pitanje: k.pitanje, odgovor: k.odgovor, br: k.br, van: k.van })
+    .filter(([, v]) => v !== undefined));
+  const poslovi = [];
+  for (let n = 0; n < Math.max(delova, stariDelova); n++) {
+    const ref = ogledaloDeoRef(spil.id, n);
+    if (n >= delova) { poslovi.push(upisi(ref, () => ref.delete())); continue; }
+    const mapa = Object.fromEntries(spil.kartice.slice(n * PO_DOKUMENTU, (n + 1) * PO_DOKUMENTU).map(k => [k.id, javno(k)]));
+    poslovi.push(upisi(ref, () => ref.set({ kartice: mapa })));
+  }
+  await Promise.all(poslovi);
+  const ref = ogledaloRef(spil.id);
+  if (!ziv) { await upisi(ref, () => ref.delete()); return; }
+  const p = spil.izvor?.pitanja;
+  await upisi(ref, () => ref.set({ naziv: spil.naziv, predmet: spil.predmet, napravljen: spil.napravljen, delova,
+    pitanja: p ? { naziv: p.naziv, lista: p.lista, odgovori: p.odgovori || {}, van: p.van || [] } : null }));
+}
+
+async function ucitajOgledala() {
+  const lista = await procitajSve(deljenoRef('spilovi').collection('spisak'));
+  return (await Promise.all(lista.map(async o => {
+    const delovi = await procitajSve(ogledaloRef(o.id).collection('kartice'));
+    const kartice = delovi.flatMap(d => Object.entries(d.kartice || {}).map(([id, k]) => ({ ...k, id }))).sort((a, b) => a.r - b.r);
+    return { ...o, kartice };
+  }))).filter(o => o.kartice.length).sort((a, b) => b.napravljen - a.napravljen);
+}
+
+export const jeVlasnik = () => deliSe();
+export const deljeniSpiskovi = () => deljeniSpilovi;
+const idKopije = deljeni => `od-${deljeni.id}`;
+
+// Koliko kartica vlasnikovog špila korisnik još nema (null: nije ga dodao sebi).
+export function noveZaMene(deljeni) {
+  const s = nadji(idKopije(deljeni));
+  if (!s) return null;
+  const imam = new Set(s.kartice.map(k => k.id));
+  return deljeni.kartice.filter(k => !imam.has(k.id)).length;
+}
+
+// Vlasnikov špil → korisnikov, sa njegovim (novim) napretkom; ponovo: dodaju se samo kartice kojih nema. Vraća broj dodatih.
+export async function dodajSebi(deljeni) {
+  const id = idKopije(deljeni);
+  const pitanja = deljeni.pitanja && { ...deljeni.pitanja, pokrivena: Object.keys(deljeni.pitanja.odgovori || {}).map(Number), dopunjeno: true };
+  let spil = nadji(id);
+  if (!spil) {
+    const novi = napraviSpil(deljeni.naziv, { predmet: deljeni.predmet || '', izvor: pitanja ? { pitanja } : null, id });
+    spil = novi.spil;
+    await novi.upis;
+  } else if (pitanja) await izmeniIzvor(spil, { ...spil.izvor, pitanja });
+  const imam = new Set(spil.kartice.map(k => k.id));
+  const nove = deljeni.kartice.filter(k => !imam.has(k.id)).map(k => ({
+    ...novaKartica(k.pitanje, k.odgovor), id: k.id, ...(k.br ? { br: k.br } : {}), ...(k.van ? { van: true } : {}),
+  }));
+  await dodajKartice(spil, nove);
+  return nove.length;
 }
 
 export const sviSpilovi = () => spilovi;
@@ -135,11 +256,13 @@ export function napraviSpil(naziv, { predmet = '', izvor = null, id = crypto.ran
 export function izmeniPredmet(spil, predmet) {
   if (spil.predmet === predmet) return Promise.resolve();
   spil.predmet = predmet;
+  zakaziOgledalo(spil);
   return Promise.all([upisi(spilRef(spil.id), () => spilRef(spil.id).update({ predmet })), zapamtiPredmet(predmet)]);
 }
 
 export function izmeniIzvor(spil, izvor) {
   spil.izvor = izvor;
+  zakaziOgledalo(spil);
   return upisi(spilRef(spil.id), () => spilRef(spil.id).update({ izvor }));
 }
 
@@ -158,6 +281,7 @@ export function dodajKartice(spil, nove) {
     if (!izmene.has(deo)) izmene.set(deo, {});
     izmene.get(deo)[k.id] = polja(k);
   }
+  if (nove.length) zakaziOgledalo(spil);
   return Promise.all([...izmene].map(([n, mapa]) => {
     const ref = deoRef(spil.id, n);
     return upisi(ref, () => postojeci.has(n) ? ref.update({ kartice: mapa }) : ref.set({ kartice: mapa }));
@@ -179,6 +303,7 @@ export function zameniKartice(spil, kartice) {
   const stariDelova = new Set(spil.kartice.map(k => k.deo)).size ? Math.max(...spil.kartice.map(k => k.deo)) + 1 : 0;
   spil.kartice = kartice.map((k, i) => ({ ...k, r: i, deo: Math.floor(i / PO_DOKUMENTU) }));
   const delova = Math.ceil(spil.kartice.length / PO_DOKUMENTU);
+  zakaziOgledalo(spil);
   const poslovi = [];
   for (let n = 0; n < Math.max(delova, stariDelova); n++) {
     const ref = deoRef(spil.id, n);
@@ -194,43 +319,50 @@ export function zameniKartice(spil, kartice) {
 export const sviSkupovi = () => skupovi;
 export const nadjiSkup = id => skupovi.find(s => s.id === id);
 
-// Novi skup (bez id-a) ili izmena postojećeg. Vraća sačuvan skup.
+// Novi skup (bez id-a) ili izmena postojećeg. Vlasnikov ide u deljeni deo. Vraća sačuvan skup.
 export async function sacuvajSkup({ id = crypto.randomUUID?.() || String(Date.now()), naziv, predmet = '', pitanja, dodato = Date.now() }) {
   const zapis = { naziv, predmet, dodato, pitanja };
-  await Promise.all([upisi(skupoviRef().doc(id), () => skupoviRef().doc(id).set(zapis)), zapamtiPredmet(predmet)]);
-  const skup = { ...zapis, id };
+  const deljeno = deliSe();
+  const ref = skupoviKol(deljeno).doc(id);
+  await Promise.all([upisi(ref, () => ref.set(zapis)), zapamtiPredmet(predmet)]);
+  const skup = { ...zapis, id, deljeno, moje: true };
   skupovi = [skup, ...skupovi.filter(s => s.id !== id)].sort((a, b) => b.dodato - a.dodato);
   return skup;
 }
 
 export function obrisiSkup(id) {
-  skupovi = skupovi.filter(s => s.id !== id);
-  return upisi(skupoviRef().doc(id), () => skupoviRef().doc(id).delete());
+  const sk = nadjiSkup(id);
+  if (!sk?.moje) return Promise.resolve();
+  skupovi = skupovi.filter(s => s !== sk);
+  const ref = skupoviKol(sk.deljeno).doc(id);
+  return upisi(ref, () => ref.delete());
 }
 
 // ---------- Gradivo ----------
 
 export const svoGradivo = () => gradivo;
 
-// Čuva sređen tekst PDF-a (isti PDF, isti otisak: zameni se). Tekst se upisuje pre opisa, pa se u spisku pojavljuje
-// samo celo sačuvano gradivo.
+// Čuva sređen tekst PDF-a (isti PDF, isti otisak: zameni se); vlasnikov ide u deljeni deo. Ako vlasnik već deli isto
+// gradivo, drugi korisnik ga ne čuva ponovo. Tekst se upisuje pre opisa, pa se u spisku pojavljuje samo celo gradivo.
 export async function sacuvajGradivo(id, tekst, opis) {
+  const deljeno = deliSe();
+  if (!deljeno && gradivo.some(g => g.id === id && g.deljeno)) return;
   const delova = Math.max(1, Math.ceil(tekst.length / ZNAKOVA_PO_DOKUMENTU));
   const { ime, brojStrana, usteda, upozorenje, izbaceno } = opis;
   const zapis = { ime, brojStrana, usteda, upozorenje, izbaceno, sacuvano: Date.now(), delova };
   await Promise.all(Array.from({ length: delova }, (_, n) => {
-    const ref = tekstRef(id, n);
+    const ref = tekstRef(id, n, deljeno);
     return upisi(ref, () => ref.set({ tekst: tekst.slice(n * ZNAKOVA_PO_DOKUMENTU, (n + 1) * ZNAKOVA_PO_DOKUMENTU) }));
   }));
-  await upisi(knjigaRef(id), () => knjigaRef(id).set(zapis));
-  gradivo = [{ ...zapis, id }, ...gradivo.filter(g => g.id !== id)];
+  await upisi(knjigaRef(id, deljeno), () => knjigaRef(id, deljeno).set(zapis));
+  gradivo = [{ ...zapis, id, deljeno, moje: true }, ...gradivo.filter(g => g.id !== id)];
 }
 
 export async function procitajGradivo(id) {
   const g = gradivo.find(x => x.id === id);
   if (!g) throw new GreskaSkladista('Ovo gradivo više ne postoji.');
   try {
-    const delovi = await Promise.all(Array.from({ length: g.delova }, (_, n) => tekstRef(id, n).get()));
+    const delovi = await Promise.all(Array.from({ length: g.delova }, (_, n) => tekstRef(id, n, g.deljeno).get()));
     if (delovi.some(d => !d.exists)) throw new GreskaSkladista('Tekst ovog gradiva nije ceo. Učitaj PDF ponovo.');
     return delovi.map(d => d.data().tekst).join('');
   } catch (e) { throw e instanceof GreskaSkladista ? e : greska(e); }
@@ -238,16 +370,18 @@ export async function procitajGradivo(id) {
 
 export function obrisiGradivo(id) {
   const g = gradivo.find(x => x.id === id);
-  if (!g) return Promise.resolve();
+  if (!g?.moje) return Promise.resolve();
   gradivo = gradivo.filter(x => x !== g);
-  return Promise.all([
-    upisi(knjigaRef(id), () => knjigaRef(id).delete()),
-    ...Array.from({ length: g.delova }, (_, n) => upisi(tekstRef(id, n), () => tekstRef(id, n).delete())),
-  ]);
+  return obrisiGradivoIz(g);
 }
+const obrisiGradivoIz = g => Promise.all([
+  upisi(knjigaRef(g.id, g.deljeno), () => knjigaRef(g.id, g.deljeno).delete()),
+  ...Array.from({ length: g.delova }, (_, n) => upisi(tekstRef(g.id, n, g.deljeno), () => tekstRef(g.id, n, g.deljeno).delete())),
+]);
 
 export function obrisiSpil(spil) {
   spilovi = spilovi.filter(s => s !== spil);
+  zakaziOgledalo(spil, 0);
   const delova = spil.kartice.length ? Math.max(...spil.kartice.map(k => k.deo)) + 1 : 0;
   return Promise.all([
     ...Array.from({ length: delova }, (_, n) => upisi(deoRef(spil.id, n), () => deoRef(spil.id, n).delete())),
@@ -265,8 +399,8 @@ export async function rezervnaKopija() {
     predmeti: zapamceniPredmeti,
     spilovi: spilovi.map(({ id, naziv, predmet, napravljen, izvor, kartice }) =>
       ({ id, naziv, predmet, napravljen, izvor, kartice: kartice.map(k => ({ id: k.id, ...polja(k) })) })),
-    skupovi,
-    gradivo: await Promise.all(gradivo.map(async g => ({ ...g, tekst: await procitajGradivo(g.id) }))),
+    skupovi: skupovi.filter(sk => sk.moje).map(({ deljeno, moje, ...sk }) => sk),
+    gradivo: await Promise.all(gradivo.filter(g => g.moje).map(async ({ deljeno, moje, ...g }) => ({ ...g, tekst: await procitajGradivo(g.id) }))),
   };
 }
 

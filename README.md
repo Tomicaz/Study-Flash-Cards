@@ -45,7 +45,14 @@ tokenu.
    uređaju, a ne vidi ih niko drugi, ni vlasnik artifakta. Izvoz u CSV (`pitanje;odgovor`, kroz `downloads`) i uvoz
    CSV-a, za rezervnu kopiju i za Anki/Quizlet.
 
-## Deljenje (gosti)
+## Deljenje
+
+**Vlasnikovo vide svi, a ono što dodaju drugi samo oni.** Gradivo i ispitna pitanja koja doda vlasnik aplikacije
+čuvaju se u `deljeno/` u bazi artifakta (pravilo baze: čita svako ko vidi aplikaciju, piše samo vlasnik). Svako ih
+vidi u listama, označene „od vlasnika aplikacije“, i može od njih da pravi svoje kartice, ali ne i da ih menja ili
+briše. Vlasnikovi špilovi se u `deljeno/` prepisuju kao **ogledalo bez napretka** (posle svake izmene); drugi ih vide
+u „Od vlasnika aplikacije“, dodaju sebi („Dodaj sebi“, kasnije „Dodaj nove (N)“ kad vlasnik doda kartice) i uče sa
+svojim napretkom. Vlasnikovo napravljeno pre ovoga prelazi u `deljeno/` samo, pri prvom otvaranju.
 
 Vlasnik deli aplikaciju na claude.ai (Share): ljude poziva mejlom kao **Viewer** (ili deli link). Gost tada:
 - ne može da menja aplikaciju;
@@ -85,6 +92,15 @@ data/users/<id>/<spilId>/kartice/<n>      { kartice: { <idKartice>: { r, pitanje
 Kartice su u dokumentima po 200 (dokument sme najviše 256 KiB), a ocena kartice upisuje samo nju. Strana drži špilove
 u memoriji kao jedini izvor istine i upisuje jedan upis za drugim po dokumentu, pa se pravljenje, učenje, uvoz,
 izmena i brisanje ne gaze.
+
+Deljeno (piše samo vlasnik):
+
+```
+deljeno/gradivo/knjige/<pdf>(/tekst/<n>)       vlasnikovo gradivo
+deljeno/ispitna/skupovi/<id>                   vlasnikova ispitna pitanja
+deljeno/spilovi/spisak/<id>                    { naziv, predmet, napravljen, delova, pitanja }
+deljeno/spilovi/spisak/<id>/kartice/<n>        { kartice: { <idKartice>: { r, pitanje, odgovor, br, van } } }  (bez napretka)
+```
 
 ## Raspored
 
