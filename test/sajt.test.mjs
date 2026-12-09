@@ -51,6 +51,12 @@ async function novaStrana(api) {
   const zahtevi = [];
   await strana.route('https://api.anthropic.com/**', async route => {
     const req = route.request();
+    // Kao pravi API: iz browsera (CORS) je dozvoljen samo /v1/messages; batches, count_tokens i ostalo vraćaju
+    // „Disallowed CORS origin“ bez CORS zaglavlja, pa browser prijavi grešku mreže.
+    if (new URL(req.url()).pathname !== '/v1/messages') {
+      zahtevi.push({ zabranjeno: req.url() });
+      return route.fulfill({ status: 400, body: 'Disallowed CORS origin' });
+    }
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     zahtevi.push({ telo: req.postDataJSON(), zaglavlja: await req.allHeaders() });
     return api(route, zahtevi.length);
@@ -69,8 +75,6 @@ test('PDF → kartice → učenje → izvoz', async () => {
   await strana.waitForSelector('#pdfRezultat:not([hidden])');
   assert.equal(await strana.textContent('#brStrana'), '7');
   assert.match(await strana.textContent('#izbaceno'), /Literatura/);
-  assert.equal(await strana.inputValue('#nacin'), 'batch');   // podrazumevano upola cene
-  await strana.selectOption('#nacin', 'odmah');
   assert.match(await strana.inputValue('#ocistenTekst'), /^## Ćelija i njeni delovi/);
   assert.match(await strana.textContent('#procenaCene'), /\$/);
   assert.equal(await strana.inputValue('#nazivSpila'), 'skripta');
@@ -112,6 +116,7 @@ test('PDF → kartice → učenje → izvoz', async () => {
 
   const [preuzimanje] = await Promise.all([strana.waitForEvent('download'), strana.click('.spil button:has-text("Izvezi CSV")')]);
   assert.equal(preuzimanje.suggestedFilename(), 'skripta.csv');
+  assert.deepEqual(zahtevi.filter(z => z.zabranjeno), []);   // samo /v1/messages, koji API dozvoljava iz browsera
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
@@ -134,7 +139,6 @@ test('pogrešan ključ: poruka na srpskom, bez praznog špila', async () => {
   await strana.fill('#kljuc', 'sk-ant-pogresan');
   await strana.setInputFiles('#pdf', join(KOREN, 'test/primeri/skripta.pdf'));
   await strana.waitForSelector('#pdfRezultat:not([hidden])');
-  await strana.selectOption('#nacin', 'odmah');
   await strana.click('#napravi');
   await strana.waitForSelector('#pravljenjePoruka.err');
   assert.match(await strana.textContent('#pravljenjePoruka'), /API ključ nije ispravan/);
@@ -150,7 +154,6 @@ test('Haiku ne šalje fallbacks; zapamćen ključ ostaje posle ponovnog otvaranj
   await strana.selectOption('#model', 'claude-haiku-5-5');
   await strana.setInputFiles('#pdf', join(KOREN, 'test/primeri/skripta.pdf'));
   await strana.waitForSelector('#pdfRezultat:not([hidden])');
-  await strana.selectOption('#nacin', 'odmah');
   await strana.click('#napravi');
   await strana.waitForSelector('#pravljenjePoruka.ok');
   assert.equal(zahtevi[0].telo.model, 'claude-haiku-5-5');
@@ -175,45 +178,3 @@ test('uvoz CSV-a i izmena kartice', async () => {
   await kontekst.close();
 });
 
-test('batch: upola cene, špil stiže posle ponovnog otvaranja strane', async () => {
-  const poruka = { id: 'msg_b', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn', stop_sequence: null,
-    content: [{ type: 'text', text: kartice(2) }], usage: { input_tokens: 1000, output_tokens: 300 } };
-  const batch = (status, gotovo) => ({ id: 'msgbatch_test', type: 'message_batch', processing_status: status,
-    request_counts: { processing: gotovo ? 0 : 1, succeeded: gotovo ? 1 : 0, errored: 0, canceled: 0, expired: 0 },
-    created_at: '2026-12-09T00:00:00Z', expires_at: '2026-12-10T00:00:00Z', ended_at: gotovo ? '2026-12-09T00:05:00Z' : null,
-    archived_at: null, cancel_initiated_at: null,
-    results_url: gotovo ? 'https://api.anthropic.com/v1/messages/batches/msgbatch_test/results' : null });
-  let zavrsen = false;
-  const json = (route, telo) => route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify(telo) });
-  const { strana, greske, zahtevi, kontekst } = await novaStrana(route => {
-    const url = route.request().url();
-    if (url.endsWith('/v1/messages/batches') && route.request().method() === 'POST') return json(route, batch('in_progress', false));
-    if (url.endsWith('/results')) return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'application/binary' },
-      body: JSON.stringify({ custom_id: 'deo-0', result: { type: 'succeeded', message: poruka } }) + '\n' });
-    if (url.includes('/v1/messages/batches/msgbatch_test')) return json(route, batch(zavrsen ? 'ended' : 'in_progress', zavrsen));
-    return route.fulfill({ status: 404, headers: CORS });
-  });
-  await strana.fill('#kljuc', 'sk-ant-test');
-  await strana.setInputFiles('#pdf', join(KOREN, 'test/primeri/skripta.pdf'));
-  await strana.waitForSelector('#pdfRezultat:not([hidden])');
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  const posaljiZahtev = zahtevi.find(z => z.telo?.requests);
-  assert.equal(posaljiZahtev.telo.requests.length, 1);
-  const params = posaljiZahtev.telo.requests[0].params;
-  assert.equal(params.model, 'claude-opus-5-5');
-  assert.equal(params.output_config.effort, 'low');
-  assert.equal(params.fallbacks, undefined);   // batch ne prima fallbacks
-  assert.equal(params.stream, undefined);
-  await strana.waitForSelector('#cekanje .spil:has-text("gotovo 0 od 1")');
-
-  zavrsen = true;
-  await strana.reload();
-  await strana.waitForSelector('#spiloviPoruka.ok');
-  assert.match(await strana.textContent('#spiloviPoruka'), /Stigao je špil „skripta“: 2 kartica/);
-  assert.equal(await strana.isHidden('#cekanje'), true);
-  assert.match(await strana.textContent('.spil .ime'), /skripta/);
-  assert.equal(await strana.evaluate(() => JSON.parse(localStorage.getItem('batch-poslovi')).length), 0);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});

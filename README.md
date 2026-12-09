@@ -10,10 +10,11 @@ Statički sajt (GitHub Pages) koji od OCR-ovane skripte ili knjige pravi fleš k
 3. Tekst se deli na delove od najviše ~8.000 tokena (po poglavljima kad je moguće), i za svaki deo Claude vraća
    kartice kao JSON (structured outputs). Pre slanja se vide broj tokena i procena cene. Razmišljanje modela je na
    nivou `low`, jer se plaća kao izlaz (5× skuplje od ulaza).
-   - **Upola cene** (podrazumevano): svi delovi idu kao jedan Message Batch (−50% na sve tokene). Kartice stižu za
-     nekoliko minuta do nekoliko sati (najviše 24 h). Posao se pamti u browseru, stanje se proverava kad se strana
-     otvori i svakog minuta dok je otvorena, a gotov špil se sam pojavi. Batch ne prima `fallbacks`.
-   - **Odmah**: delovi se šalju jedan po jedan, sa streaming-om, po punoj ceni.
+   Delovi se šalju jedan po jedan, sa streaming-om.
+
+   Batch API (upola cene) se ne može koristiti sa ovog sajta: Anthropic dozvoljava pozive iz browsera (CORS) samo za
+   `/v1/messages`, a `/v1/messages/batches` i `/v1/messages/count_tokens` odbija („Disallowed CORS origin“). Za batch bi
+   trebao mali posrednik (npr. Cloudflare Worker), koji ključ korisnika samo prosleđuje.
 4. Učenje sa ponavljanjem u razmacima (SM-2, kao Anki): Opet / Teško / Dobro / Lako, tastatura razmak i 1–4.
 5. Špilovi se čuvaju u browseru (localStorage). Izvoz i uvoz CSV-a (`pitanje;odgovor`) za rezervnu kopiju i za Anki/Quizlet.
 
