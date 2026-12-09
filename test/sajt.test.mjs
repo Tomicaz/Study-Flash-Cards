@@ -51,12 +51,16 @@ const LAZNI_CLAUDE = `(() => {
       const d = Object.keys(docs).filter(p => p.startsWith(path + '/') && !p.slice(path.length + 1).includes('/')).sort().map(p => snimak(p, docs[p]));
       return { docs: d, size: d.length, empty: !d.length };
     } });
-  const sample = async () => { throw { code: 'invalid_request', message: 'samo json' }; };
-  sample.json = (input, opts = {}) => new Promise((res, rej) => {
+  // Kao pravi sample: { text, truncated, modelApplied }; modelApplied samo kad je odgovorio baš navedeni model.
+  const sample = (input, opts = {}) => new Promise((res, rej) => {
     if (opts.signal?.aborted) return rej({ code: 'cancelled', message: '' });
     opts.signal?.addEventListener('abort', () => rej({ code: 'cancelled', message: '' }));
-    window.__pitajClaude(input).then(r => r.greska ? rej({ code: r.greska, message: r.greska, reason: r.reason }) : res(r.odgovor));
+    window.__pitajClaude(input, { model: opts.model, modelTier: opts.modelTier }).then(r => r.greska
+      ? rej({ code: r.greska, message: r.greska, reason: r.reason })
+      : res({ text: r.tekst ?? JSON.stringify(r.odgovor), truncated: false, modelTierApplied: opts.modelTier,
+          ...(r.zamena ? {} : { modelApplied: opts.model }) }));
   });
+  sample.json = async () => { throw { code: 'invalid_request', message: 'aplikacija koristi sample' }; };
   window.__preuzeto = [];
   const downloads = { save: async ({ filename, data }) => {
     window.__preuzeto.push({ filename, tekst: typeof data === 'string' ? data : await data.text() });
@@ -71,8 +75,8 @@ const LAZNI_CLAUDE = `(() => {
 async function novaStrana(claude = uspeh(3), { maxTokena, pre, bezClaudea } = {}) {
   const kontekst = await browser.newContext();
   const strana = await kontekst.newPage();
-  const pitanja = [];
-  await strana.exposeFunction('__pitajClaude', async prompt => { pitanja.push(prompt); return claude(prompt, pitanja.length); });
+  const pitanja = [], opcije = [];
+  await strana.exposeFunction('__pitajClaude', async (prompt, o) => { pitanja.push(prompt); opcije.push(o); return claude(prompt, pitanja.length); });
   if (!bezClaudea) await strana.addInitScript(LAZNI_CLAUDE);
   if (pre) await strana.addInitScript(pre);
   if (maxTokena) await strana.route('**/js/app.js', async route => {
@@ -84,7 +88,7 @@ async function novaStrana(claude = uspeh(3), { maxTokena, pre, bezClaudea } = {}
   strana.on('console', p => p.type() === 'error' && greske.push(p.text()));
   await strana.goto(adresa);
   if (!bezClaudea) await strana.waitForSelector('#veza', { state: 'hidden' });
-  return { strana, greske, pitanja, kontekst };
+  return { strana, greske, pitanja, opcije, kontekst };
 }
 
 const odgovor = n => ({ odgovor: { kartice: Array.from({ length: n }, (_, i) => ({ pitanje: `Pitanje ${i + 1}?`, odgovor: `Odgovor ${i + 1}` })) } });
@@ -376,6 +380,39 @@ test('puna baza: jasna greška, a ne „Gotovo“', async () => {
   await strana.setInputFiles('#uvozCsv', STARI_CSV);
   await strana.waitForSelector('#spiloviPoruka.err');
   assert.match(await strana.textContent('#spiloviPoruka'), /Baza aplikacije je puna/);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('model: podrazumevano Haiku 5.5, izbor se pamti, a zamena drugim modelom se prijavljuje', async () => {
+  const { strana, greske, opcije, kontekst } = await novaStrana((_, i) => i === 2 ? { ...odgovor(1), zamena: true } : odgovor(1));
+  await spremiPdf(strana);
+  assert.equal(await strana.inputValue('#model'), 'claude-haiku-5-5');
+  await strana.click('#napravi');
+  await strana.waitForSelector('#pravljenjePoruka.ok');
+  assert.deepEqual(opcije[0], { model: 'claude-haiku-5-5', modelTier: 'quick' });
+  assert.equal(await strana.textContent('#pravljenjePoruka'), 'Gotovo. U špilu „skripta“: 1 kartica.');
+
+  await strana.selectOption('#model', 'claude-opus-5-5');
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.equal(await strana.inputValue('#model'), 'claude-opus-5-5');
+  await spremiPdf(strana);
+  await strana.click('#napravi');
+  await strana.waitForSelector('#pravljenjePoruka.ok');
+  assert.deepEqual(opcije[1], { model: 'claude-opus-5-5', modelTier: 'complex' });
+  assert.match(await strana.textContent('#pravljenjePoruka'), /Claude Opus 5\.5 nije bio dostupan za sve delove, pa je deo kartica napravio drugi Claude model istog nivoa\.$/);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('odgovor sa tekstom oko JSON-a ili u ``` bloku se ipak čita', async () => {
+  const json = JSON.stringify(odgovor(2).odgovor);
+  const { strana, greske, kontekst } = await novaStrana((_, i) => ({ tekst: i === 1 ? 'Evo kartica:\n```json\n' + json + '\n```' : 'Kartice: ' + json + ' Gotovo.' }), { maxTokena: 150 });
+  await spremiPdf(strana);
+  await strana.click('#napravi');
+  await strana.waitForSelector('#pravljenjePoruka.ok');
+  assert.match(await strana.textContent('#pravljenjePoruka'), /^Gotovo\. U špilu „skripta“: \d+ kartic/);
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
