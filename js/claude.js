@@ -65,22 +65,31 @@ function zahtevZaDeo(m, { gustina, deo, izvor }) {
   };
 }
 
+// Potrošnja jednog zahteva kao spisak pokušaja { model, ulaz, izlaz }. Kad bezbednosni filter odbije deo i API ga ponovi
+// rezervnim modelom, svaki pokušaj je posebno u usage.iterations i plaća se po ceni modela koji ga je izvršio.
+function potrosnjaPoruke(poruka) {
+  const u = poruka.usage || {};
+  const pokusaji = Array.isArray(u.iterations) && u.iterations.length ? u.iterations : [{ ...u, model: poruka.model }];
+  return pokusaji.map(p => ({ model: p.model || poruka.model, ulaz: p.input_tokens || 0, izlaz: p.output_tokens || 0 }));
+}
+
 // Poruka Claude-a → kartice; greška (GreskaClaude) ako je odbijena, prekinuta ili neispravna.
 function karticeIzPoruke(poruka) {
-  const potrosnja = { ulaz: poruka.usage?.input_tokens || 0, izlaz: poruka.usage?.output_tokens || 0 };
+  const potrosnja = potrosnjaPoruke(poruka);
+  const rezerva = poruka.content.some(b => b.type === 'fallback');
   if (poruka.stop_reason === 'refusal') throw Object.assign(new GreskaClaude('Claude je odbio ovaj deo teksta (bezbednosni filter). Deo je preskočen.'), { potrosnja });
-  if (poruka.stop_reason === 'max_tokens') throw Object.assign(new GreskaClaude('Odgovor za ovaj deo je bio predugačak i prekinut je. Deo je preskočen; probajte manju gustinu.'), { potrosnja });
+  if (poruka.stop_reason === 'max_tokens') throw Object.assign(new GreskaClaude('Odgovor za ovaj deo je bio predugačak i prekinut je. Deo je preskočen; probaj manju gustinu.'), { potrosnja });
   const tekst = poruka.content.filter(b => b.type === 'text').map(b => b.text).join('');
   let kartice;
   try { kartice = JSON.parse(tekst).kartice; } catch { throw Object.assign(new GreskaClaude('Claude je vratio neispravan odgovor za ovaj deo. Deo je preskočen.'), { potrosnja }); }
   return {
     kartice: (kartice || []).filter(k => k && typeof k.pitanje === 'string' && typeof k.odgovor === 'string' && k.pitanje.trim() && k.odgovor.trim())
       .map(k => ({ pitanje: k.pitanje.trim(), odgovor: k.odgovor.trim() })),
-    potrosnja,
+    potrosnja, rezerva,
   };
 }
 
-// Odmah: jedan deo teksta → spisak kartica { pitanje, odgovor } i potrošnja { ulaz, izlaz } u tokenima.
+// Jedan deo teksta → { kartice: [{ pitanje, odgovor }], potrosnja: [{ model, ulaz, izlaz }], rezerva: da li je radio rezervni model }.
 export async function karticeZaDeo(api, { modelId, gustina, deo, izvor, signal }) {
   const m = model(modelId);
   const zahtev = zahtevZaDeo(m, { gustina, deo, izvor });
@@ -99,23 +108,30 @@ export async function karticeZaDeo(api, { modelId, gustina, deo, izvor, signal }
 
 function prevedi(e) {
   if (e instanceof Anthropic.APIUserAbortError || e?.name === 'AbortError') return new GreskaClaude('Otkazano.', { kraj: true });
-  if (e instanceof Anthropic.AuthenticationError) return new GreskaClaude('API ključ nije ispravan. Proverite ga na console.anthropic.com.', { kraj: true });
+  if (e instanceof Anthropic.AuthenticationError) return new GreskaClaude('API ključ nije ispravan. Proveri ga na console.anthropic.com.', { kraj: true });
   if (e instanceof Anthropic.PermissionDeniedError) return new GreskaClaude('Ovaj API ključ nema pristup izabranom modelu.', { kraj: true });
-  if (e instanceof Anthropic.RateLimitError) return new GreskaClaude('Previše zahteva za ovaj ključ ili nema dovoljno kredita. Sačekajte malo ili dopunite kredit.', { kraj: true });
+  if (e instanceof Anthropic.RateLimitError) return new GreskaClaude('Previše zahteva za ovaj ključ ili nema dovoljno kredita. Sačekaj malo ili dopuni kredit.', { kraj: true });
   if (e instanceof Anthropic.BadRequestError) {
     const kredit = /credit|billing/i.test(e.message);
     return new GreskaClaude(kredit ? 'Na nalogu nema dovoljno kredita (console.anthropic.com → Billing).' : `Claude API je odbio zahtev: ${e.message}`, { kraj: kredit });
   }
-  if (e instanceof Anthropic.APIConnectionError) return new GreskaClaude('Nema veze sa Claude API-jem. Proverite internet.', { kraj: true });
+  if (e instanceof Anthropic.APIConnectionError) return new GreskaClaude('Nema veze sa Claude API-jem. Proveri internet.', { kraj: true });
   if (e instanceof Anthropic.APIError) return new GreskaClaude(`Greška Claude API-ja (${e.status ?? '?'}): ${e.message}`);
   return new GreskaClaude(String(e?.message || e));
 }
 
-// Procena cene u dolarima: ceo tekst + uputstva na ulazu, a kartice na izlazu.
-export function procenaCene(modelId, tokenaTeksta, brojDelova, popust = 1) {
+// Procena cene u dolarima pre slanja: ceo tekst + uputstva na ulazu, a kartice na izlazu.
+export function procenaCene(modelId, tokenaTeksta, brojDelova) {
   const m = model(modelId);
   const ulaz = tokenaTeksta + brojDelova * 500;
   const izlaz = Math.round(tokenaTeksta * 0.3);   // kartice + razmišljanje na nivou „low“
-  return (ulaz * m.ulaz + izlaz * m.izlaz) / 1e6 * popust;
+  return (ulaz * m.ulaz + izlaz * m.izlaz) / 1e6;
 }
-export const cena = (modelId, { ulaz, izlaz }, popust = 1) => (ulaz * model(modelId).ulaz + izlaz * model(modelId).izlaz) / 1e6 * popust;
+
+// Stvarna cena: svaki pokušaj po ceni svog modela. Rezervni model kog nema u spisku računa se po ceni izabranog (procena).
+export function cena(modelId, potrosnja) {
+  return potrosnja.reduce((zbir, p) => {
+    const m = MODELI.find(x => p.model?.startsWith(x.id)) || model(modelId);
+    return zbir + (p.ulaz * m.ulaz + p.izlaz * m.izlaz) / 1e6;
+  }, 0);
+}

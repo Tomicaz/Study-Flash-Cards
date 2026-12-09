@@ -85,10 +85,7 @@
       </div>
       <div class="red" style="margin-top:12px">
         <button type="button" class="btn zelena" id="napravi">Napravi kartice</button>
-        <button type="button" class="btn crvena" id="otkazi" hidden>Otkaži</button>
       </div>
-      <progress id="pravljenjeNapredak" hidden></progress>
-      <div id="pravljenjePoruka" class="msg" hidden></div>
       <details>
         <summary>Tekst koji se šalje Claude-u</summary>
         <p class="note">Ovo je sav tekst iz PDF-a, sređen da troši što manje tokena: bez zaglavlja, podnožja, brojeva strana i tačkica iz sadržaja, sa spojenim rečima i pasusima. Naslovi počinju sa „##“.</p>
@@ -96,6 +93,10 @@
         <div class="red" style="margin-top:8px"><button type="button" class="btn" id="preuzmiTekst">Preuzmi kao .txt</button></div>
       </details>
     </div>
+    <!-- Van rezultata čitanja: pravljenje kartica ostaje vidljivo i kad se dok traje izabere drugi PDF. -->
+    <progress id="pravljenjeNapredak" hidden></progress>
+    <div id="pravljenjePoruka" class="msg" hidden></div>
+    <button type="button" class="btn crvena" id="otkazi" style="margin-top:8px" hidden>Otkaži pravljenje</button>
   </section>
 
   <section class="card" data-boja="zelena">

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stranePdf } from './pomoc.mjs';
-import { ocistiDokument, proveraOcr, podeliNaDelove, redoviStrane, BEZ_GRADIVA } from '../js/tekst.js';
+import { ocistiDokument, proveraOcr, podeliNaDelove, redoviStrane, procenaTokena, BEZ_GRADIVA } from '../js/tekst.js';
 
 test('skripta: uklanja zaglavlja, podnožja, brojeve strana i sadržaj', async () => {
   const r = ocistiDokument(await stranePdf('skripta.pdf'));
@@ -19,7 +19,7 @@ test('skripta: literatura na kraju se izbacuje i prijavljuje', async () => {
   const r = ocistiDokument(await stranePdf('skripta.pdf'));
   assert.doesNotMatch(r.tekst, /Literatura|Campbell|Zavod za udžbenike/);
   assert.deepEqual(r.izbaceno.map(d => d.naslov), ['Literatura']);
-  assert.ok(r.izbaceno[0].znakova > 80);
+  assert.ok(r.izbaceno[0].tokena > 25);
 });
 
 test('naslovi bez gradiva: ceo naslov, ne deo', () => {
@@ -70,4 +70,13 @@ test('predugačak pasus se deli po rečenicama', () => {
   const delovi = podeliNaDelove(pasus, 300);
   assert.ok(delovi.length > 1);
   assert.ok(delovi.every(d => d.tekst.length <= 900 + 1));
+});
+
+test('procena tokena: ćirilica se računa skuplje od latinice, pa i delovi ćirilicom ostaju u granici', () => {
+  assert.equal(procenaTokena('abcdef'), 2);
+  assert.equal(procenaTokena('абвгде'), 3);
+  const pasus = 'Ово је једна реченица о градиву. '.repeat(40).trim();
+  const delovi = podeliNaDelove(['## Прво поглавље', pasus, pasus, pasus].join('\n'), 400);
+  assert.ok(delovi.length >= 3);
+  for (const d of delovi) assert.ok(procenaTokena(d.tekst) <= 401, `deo od ${procenaTokena(d.tekst)} tokena`);
 });
