@@ -9,9 +9,13 @@
 // Strana sa manje slova od ovoga smatra se praznom (sken bez OCR-a, slika, prazna strana).
 export const PRAZNA_STRANA = 15;
 
-// Gruba procena: srpski latinicom i engleski daju oko 3 do 4 znaka po tokenu. Uzima se 3, da procena ne potceni cenu.
-export const ZNAKOVA_PO_TOKENU = 3;
-export const procenaTokena = tekst => Math.ceil(tekst.length / ZNAKOVA_PO_TOKENU);
+// Gruba procena: latinica (srpski, engleski) daje oko 3 do 4 znaka po tokenu, a ćirilica manje, oko 2. Uzima se donja
+// granica, da procena ne potceni cenu. Pravu potrošnju javlja API kad završi.
+const CIRILICA = /[\u0400-\u04FF]/g;
+export const procenaTokena = tekst => {
+  const cirilica = (tekst.match(CIRILICA) || []).length;
+  return Math.ceil(cirilica / 2 + (tekst.length - cirilica) / 3);
+};
 
 const normalizuj = s => s
   .normalize('NFKC')                         // ligature (ﬁ, ﬂ) i široki znaci u obične
@@ -54,7 +58,7 @@ export function redoviStrane(items) {
 const kljucIvice = t => t.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim();
 const samoBrojStrane = t => /^[\s\-–—|.]*((strana|str\.|page|p\.)\s*)?(\d{1,4}|[ivxlcdm]{1,7})(\s*(\/|od|of)\s*\d{1,4})?[\s\-–—|.]*$/i.test(t);
 const linijaSadrzaja = t => /(\.\s?){5,}\s*\d*$/.test(t) || /…{2,}\s*\d*$/.test(t);
-const IVICA = 2;
+const IVICA = 2;   // koliko redova odozgo i odozdo može biti zaglavlje ili podnožje
 
 // Naslovi delova bez gradiva. Mora da bude ceo naslov (uz broj ili „Poglavlje“ ispred), da se ne izbaci npr. „Indeks
 // telesne mase“. Srpski latinicom i ćirilicom, hrvatski i engleski.
@@ -67,7 +71,7 @@ export const BEZ_GRADIVA = new RegExp('^(\\d+[.)]?\\s*)?(' + [
   'именски регистар', 'садржај', 'захвалница', 'о аутору', 'рецензија',
   'references', 'bibliography', 'works cited', 'further reading', 'index', 'subject index', 'author index', 'contents',
   'table of contents', 'list of figures', 'list of tables', 'acknowledgments', 'acknowledgements', 'about the author', 'about the authors',
-].join('|') + ')[.:]?$', 'iu');   // koliko redova odozgo i odozdo može biti zaglavlje ili podnožje
+].join('|') + ')[.:]?$', 'iu');
 
 // Najčešća veličina slova u dokumentu (po broju slova) = veličina običnog teksta.
 function velicinaTela(strane) {
@@ -99,7 +103,7 @@ function spojiRedove(redovi) {
 }
 
 // strane: niz nizova pdf.js komada (po jedan niz za svaku stranu).
-// Vraća { tekst, prazneStrane (brojevi od 1), brojStrana, uklonjeno: { ivice, brojevi, sadrzaj } }.
+// Vraća { tekst, prazneStrane (brojevi od 1), brojStrana, uklonjeno: { ivice, brojevi, sadrzaj }, izbaceno: [{ naslov, tokena }] }.
 export function ocistiDokument(stranePdf) {
   const strane = stranePdf.map(redoviStrane);
   const brojStrana = strane.length;
@@ -175,9 +179,9 @@ export function ocistiDokument(stranePdf) {
   for (let i = 0; i < konacni.length; i++) {
     const p = konacni[i];
     if (p.naslov && BEZ_GRADIVA.test(p.tekst.trim())) {
-      let znakova = 0, j = i + 1;
-      while (j < konacni.length && !konacni[j].naslov) znakova += konacni[j++].tekst.length;
-      izbaceno.push({ naslov: p.tekst.trim(), znakova });
+      let tokena = 0, j = i + 1;
+      while (j < konacni.length && !konacni[j].naslov) tokena += procenaTokena(konacni[j++].tekst);
+      izbaceno.push({ naslov: p.tekst.trim(), tokena });
       i = j - 1;
     } else bezGradiva.push(p);
   }
@@ -187,7 +191,7 @@ export function ocistiDokument(stranePdf) {
 
 // Da li je PDF upotrebljiv: odbija se ako nema teksta ili je više od polovine strana prazno (sken bez OCR-a).
 export function proveraOcr({ prazneStrane, brojStrana, tekst }) {
-  if (!tekst.trim() || prazneStrane.length === brojStrana) return { ok: false, razlog: 'PDF nema tekstualni sloj. Najpre ga provucite kroz OCR (npr. Adobe Acrobat, ABBYY FineReader, ocrmypdf).' };
+  if (!tekst.trim() || prazneStrane.length === brojStrana) return { ok: false, razlog: 'PDF nema tekstualni sloj. Najpre ga provuci kroz OCR (npr. Adobe Acrobat, ABBYY FineReader, ocrmypdf).' };
   if (prazneStrane.length > brojStrana / 2) return { ok: false, razlog: `Na ${prazneStrane.length} od ${brojStrana} strana nema teksta. Izgleda da PDF nije OCR-ovan ili je OCR delimičan.` };
   return { ok: true };
 }
@@ -195,28 +199,31 @@ export function proveraOcr({ prazneStrane, brojStrana, tekst }) {
 // Deli tekst na delove od najviše maxTokena (procena), po naslovima kad je moguće, inače po pasusima, a predugačak pasus
 // po rečenicama. Svaki deo zna poslednji naslov pre sebe (kontekst za Claude-a).
 export function podeliNaDelove(tekst, maxTokena = 8000) {
-  const max = maxTokena * ZNAKOVA_PO_TOKENU;
   const delovi = [];
-  let trenutni = [], duzina = 0, naslov = '', naslovDela = '';
+  let trenutni = [], tokena = 0, naslov = '', naslovDela = '';
   const zavrsi = () => {
     if (trenutni.some(r => !r.startsWith('## '))) delovi.push({ naslov: naslovDela, tekst: trenutni.join('\n') });
-    trenutni = []; duzina = 0; naslovDela = naslov;
+    trenutni = []; tokena = 0; naslovDela = naslov;
   };
   const dodaj = red => {
-    if (duzina + red.length + 1 > max && trenutni.length) zavrsi();
-    trenutni.push(red); duzina += red.length + 1;
+    const t = procenaTokena(red + '\n');
+    if (tokena + t > maxTokena && trenutni.length) zavrsi();
+    trenutni.push(red); tokena += t;
   };
   for (const red of tekst.split('\n')) {
     if (red.startsWith('## ')) {
       naslov = red.slice(3);
       // Novi naslov započinje novi deo ako je tekući već bar do pola pun, da se poglavlja ne cepaju bez potrebe.
-      if (duzina > max / 2) zavrsi();
+      if (tokena > maxTokena / 2) zavrsi();
       if (!trenutni.length) naslovDela = naslov;
       dodaj(red);
-    } else if (red.length > max) {
+    } else if (procenaTokena(red) > maxTokena) {
       for (const recenica of red.match(/[^.!?]+[.!?]+["”»)]*\s*|[^.!?]+$/g) || [red]) {
-        if (recenica.length > max) for (let i = 0; i < recenica.length; i += max) dodaj(recenica.slice(i, i + max));
-        else dodaj(recenica.trim());
+        if (procenaTokena(recenica) > maxTokena) {
+          // Rečenica duža od celog dela (npr. tabela bez tačaka): seče se na komade od po maxTokena.
+          const znakova = Math.floor(maxTokena * recenica.length / procenaTokena(recenica)) - 1;
+          for (let i = 0; i < recenica.length; i += znakova) dodaj(recenica.slice(i, i + znakova));
+        } else dodaj(recenica.trim());
       }
     } else dodaj(red);
   }

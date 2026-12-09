@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { novaKartica, oceni, zaUcenje, opisRazmaka, DAN } from '../js/ucenje.js';
+import { novaKartica, oceni, zaUcenje, redZaUcenje, opisRazmaka, DAN } from '../js/ucenje.js';
 import { uCsv, izCsv } from '../js/skladiste.js';
 
 const T = Date.UTC(2026, 0, 1);
@@ -46,4 +46,12 @@ test('CSV: izvoz pa uvoz daje iste kartice (navodnici, ; i novi redovi)', () => 
 test('CSV: zarez i tab kao razdvajač, prazni redovi se preskaču', () => {
   assert.deepEqual(izCsv('a,b\n\nc,d\n').map(k => k.pitanje), ['a', 'c']);
   assert.deepEqual(izCsv('a\tb\r\nc\td').map(k => k.odgovor), ['b', 'd']);
+});
+
+test('red za učenje: kad dospelih nema, kartice iz narednih 20 minuta („Opet“), a ne one za sutra', () => {
+  const opet = oceni(novaKartica('a', 'a'), 1, T);         // za 10 min
+  const sutra = oceni(novaKartica('b', 'b'), 4, T);        // za 1 dan
+  assert.deepEqual(zaUcenje([opet, sutra], T + 1000), []);
+  assert.deepEqual(redZaUcenje([opet, sutra], T + 1000).map(k => k.pitanje), ['a']);
+  assert.deepEqual(redZaUcenje([sutra], T + 1000), []);
 });

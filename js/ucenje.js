@@ -36,6 +36,14 @@ export function oceni(kartica, ocena, sada = Date.now()) {
 
 export const zaUcenje = (kartice, sada = Date.now()) => kartice.filter(k => k.sledeci <= sada).sort((a, b) => a.sledeci - b.sledeci);
 
+// Red za učenje: dospele kartice, a kad njih nema, one koje dospevaju u narednih 20 minuta (kartice na koje je odgovor
+// bio „Opet“). Tako se sesija ne završava dok se i one ne ponove, kao u Anki-ju („learn ahead limit“).
+export const UNAPRED = 20 * 60 * 1000;
+export function redZaUcenje(kartice, sada = Date.now()) {
+  const red = zaUcenje(kartice, sada);
+  return red.length ? red : zaUcenje(kartice, sada + UNAPRED);
+}
+
 // Tekst za dugme: posle koliko vremena se kartica vraća ako se izabere ta ocena.
 export function opisRazmaka(kartica, ocena, sada = Date.now()) {
   const ms = oceni(kartica, ocena, sada).sledeci - sada;
