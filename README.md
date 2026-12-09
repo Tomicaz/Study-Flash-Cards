@@ -11,8 +11,9 @@ tokenu.
    spajaju se reči rastavljene crticom i pasusi preko granice strane, ligature postaju obična slova, a naslovi dobijaju
    „## “. Delovi bez gradiva (literatura, indeks, registar, sadržaj, spisak slika, o autoru…) se izbacuju i prijavljuju.
    PDF bez tekstualnog sloja (sken bez OCR-a) se odbija, uz spisak praznih strana.
-3. Bira se koja poglavlja (naslovi „## “) idu u kartice; posle čitanja su izabrana sva. Broj delova, tokeni i tekst za
-   slanje prate izbor.
+3. Bira se koja poglavlja (naslovi „## “) idu u kartice. Poglavlja istog PDF-a koja su već u nekom špilu se ne nude
+   (mogu da se prikažu), a kad se špil obriše, opet se nude. Broj delova, tokeni, tekst za slanje i predlog naziva
+   špila prate izbor. Uz špil se unosi predmet; uneti predmeti se pamte i nude sledeći put.
 4. Izabrani tekst se deli na delove od najviše ~8.000 tokena (po poglavljima kad je moguće; procena: 3 znaka po tokenu za
    latinicu, 2 za ćirilicu). Svaki deo je jedna poruka Claude-u (mogućnost artifakta `sample`), koja vraća kartice kao
    JSON. Troši se ograničenje korišćenja korisnikovog naloga, kao poruke u četu; prvi put Claude pita korisnika da li
@@ -21,11 +22,12 @@ tokenu.
    browseru. Ako izabrani model nije dostupan na nalogu, Claude odgovara modelom istog nivoa (`quick`, `default`,
    `complex`), a aplikacija to javlja (`modelApplied`).
 5. Posle svakog dela kartice i napredak („urađeno N od M delova“) su sačuvani. Ako se pravljenje prekine (ograničenje
-   korišćenja, otkazivanje, zatvorena strana), napravljene kartice ostaju, a kad se kasnije izabere **isti PDF sa istim poglavljima**
+   korišćenja, otkazivanje, zatvorena strana), napravljene kartice ostaju, a kad se kasnije izabere **isti PDF**
    (prepoznaje se po otisku teksta), dugme „Nastavi“ nastavlja od prvog neurađenog dela.
 6. Učenje sa ponavljanjem u razmacima (SM-2, kao Anki): Opet / Teško / Dobro / Lako, tastatura razmak i 1–4.
+   „Lako“ kao u Anki-ju: nova kartica za 4 dana, kasnije razmak × 1,3. „Teško“: razmak × 0,8.
    Kartica sa odgovorom „Opet“ vraća se za 10 minuta; kad drugih nema, dolazi odmah (kao Anki „learn ahead“, 20 min).
-7. Špilovi se čuvaju u bazi artifakta (`db`), u privatnom delu korisnika (`data/users/<id>/`): isti su na svakom
+7. Špilovi su grupisani po predmetu i čuvaju se u bazi artifakta (`db`), u privatnom delu korisnika (`data/users/<id>/`): isti su na svakom
    uređaju, a ne vidi ih niko drugi, ni vlasnik artifakta. Izvoz u CSV (`pitanje;odgovor`, kroz `downloads`) i uvoz
    CSV-a, za rezervnu kopiju i za Anki/Quizlet.
 
@@ -39,7 +41,9 @@ Otvorena bilo gde drugde (npr. `tomicaz.github.io/Study-Flash-Cards/`), strana s
 ## Baza
 
 ```
-data/users/<id>/<spilId>                  { naziv, napravljen, izvor: { otisak, delova, gotovo, gustina } | null }
+data/users/<id>/<spilId>                  { naziv, predmet, napravljen, izvor | null }
+                                          izvor: { pdf, poglavlja: [otisak…], otisak, delova, gotovo, gustina }
+data/users/<id>/podesavanja               { predmeti: [naziv…] }
 data/users/<id>/<spilId>/kartice/<n>      { kartice: { <idKartice>: { r, pitanje, odgovor, ef, razmak, ponavljanja, sledeci } } }
 ```
 

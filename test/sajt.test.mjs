@@ -398,6 +398,8 @@ test('model: podrazumevano Haiku 5.5, izbor se pamti, a zamena drugim modelom se
   await strana.waitForSelector('#veza', { state: 'hidden' });
   assert.equal(await strana.inputValue('#model'), 'claude-opus-5-5');
   await spremiPdf(strana);
+  await strana.click('#prikaziSkrivena');   // isti PDF: poglavlja su već iskorišćena
+  await strana.click('#svaPoglavlja');
   await strana.click('#napravi');
   await strana.waitForSelector('#pravljenjePoruka.ok');
   assert.deepEqual(opcije[1], { model: 'claude-opus-5-5', modelTier: 'complex' });
@@ -417,14 +419,14 @@ test('odgovor sa tekstom oko JSON-a ili u ``` bloku se ipak čita', async () => 
   await kontekst.close();
 });
 
-test('izbor poglavlja: šalje se samo izabrano, bez izbora nema pravljenja, nastavak važi za isti izbor', async () => {
-  const { strana, greske, pitanja, kontekst } = await novaStrana((_, i) => i === 2 ? { greska: 'rate_limited' } : odgovor(1), { maxTokena: 60 });
+test('izbor poglavlja: šalje se samo izabrano, bez izbora nema pravljenja', async () => {
+  const { strana, greske, pitanja, kontekst } = await novaStrana();
   await spremiPdf(strana);
   const naslovi = await strana.locator('#poglavlja span').allTextContents();
   assert.ok(naslovi.includes('Ćelija i njeni delovi') && naslovi.includes('Fotosinteza'), naslovi.join(' | '));
-  assert.match(await strana.textContent('#izabranoPoglavlja'), new RegExp(`^Izabrano: ${naslovi.length} od ${naslovi.length}$`));
+  assert.equal(await strana.textContent('#izabranoPoglavlja'), `Izabrano: ${naslovi.length} od ${naslovi.length}`);
+  assert.equal(await strana.isHidden('#skrivenaPoglavlja'), true);
   const sviTokeni = await strana.textContent('#brTokena');
-
   await strana.click('#nijednoPoglavlje');
   assert.equal(await strana.isDisabled('#napravi'), true);
   assert.equal(await strana.textContent('#brDelova'), '0');
@@ -432,21 +434,92 @@ test('izbor poglavlja: šalje se samo izabrano, bez izbora nema pravljenja, nast
   await strana.locator('#poglavlja label', { hasText: 'Ćelija i njeni delovi' }).locator('input').uncheck();
   assert.notEqual(await strana.textContent('#brTokena'), sviTokeni);
   assert.doesNotMatch(await strana.inputValue('#ocistenTekst'), /## Ćelija i njeni delovi/);
-  assert.ok(Number(await strana.textContent('#brDelova')) >= 2);
+  assert.match(await strana.inputValue('#nazivSpila'), /^skripta: \S/);   // naziv prati izbor
+  await strana.click('#svaPoglavlja');
+  assert.equal(await strana.inputValue('#nazivSpila'), 'skripta');
+  await strana.fill('#nazivSpila', 'moj naziv');
+  await strana.locator('#poglavlja label', { hasText: 'Ćelija i njeni delovi' }).locator('input').uncheck();
+  assert.equal(await strana.inputValue('#nazivSpila'), 'moj naziv');   // ručno unet naziv se ne dira
   await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.err');
+  await strana.waitForSelector('#pravljenjePoruka.ok');
   assert.doesNotMatch(pitanja[0], /Ćelija i njeni delovi/);
   assert.match(pitanja[0], /## Fotosinteza/);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
 
-  // Isti PDF: nastavak se nudi samo za isti izbor poglavlja.
+test('iskorišćena poglavlja se ne nude ponovo; nastavak ide sa svojim poglavljima; brisanje špila ih oslobađa', async () => {
+  const { strana, greske, pitanja, kontekst } = await novaStrana((_, i) => i === 2 ? { greska: 'rate_limited' } : odgovor(1), { maxTokena: 60 });
   await spremiPdf(strana);
-  assert.equal(await strana.isHidden('#nastavi'), true);   // posle čitanja su izabrana sva
+  const svih = await strana.locator('#poglavlja input').count();
   await strana.locator('#poglavlja label', { hasText: 'Ćelija i njeni delovi' }).locator('input').uncheck();
-  assert.equal(await strana.isHidden('#nastavi'), false);
+  assert.ok(Number(await strana.textContent('#brDelova')) >= 2);
+  await strana.fill('#nazivSpila', 'bez ćelije');
+  await strana.click('#napravi');
+  await strana.waitForSelector('#pravljenjePoruka.err');   // ograničenje na drugom delu
+
+  // Kasnije, isti PDF: nude se samo neiskorišćena poglavlja; „Nastavi“ ide sa poglavljima špila.
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  await spremiPdf(strana);
+  assert.deepEqual(await strana.locator('#poglavlja span').allTextContents(), ['Ćelija i njeni delovi']);
+  assert.equal(await strana.textContent('#skrivenaPoglavljaTekst'), `Već iskorišćenih poglavlja: ${svih - 1} (sakrivena su).`);
+  assert.match(await strana.textContent('#nastavi'), /^Nastavi špil „bez ćelije“ od dela 2 od /);
+  const pre = pitanja.length;
   await strana.click('#nastavi');
   await strana.waitForSelector('#pravljenjePoruka.ok');
-  assert.ok(pitanja.slice(1).every(p => !/Ćelija i njeni delovi/.test(p)));
-  assert.equal(await strana.locator('.spil').count(), 1);
+  assert.ok(pitanja.slice(pre).every(p => !/Ćelija i njeni delovi/.test(p)));
+
+  // Preostalo poglavlje: posle njega nema šta da se nudi.
+  await strana.fill('#nazivSpila', 'ćelija');
+  await strana.click('#napravi');
+  await strana.waitForSelector('#pravljenjePoruka.ok');
+  assert.equal(await strana.textContent('#skrivenaPoglavljaTekst'), 'Sva poglavlja ovog PDF-a su već u špilovima.');
+  assert.equal(await strana.locator('#poglavlja input').count(), 0);
+  assert.equal(await strana.isDisabled('#napravi'), true);
+  await strana.click('#prikaziSkrivena');
+  assert.equal(await strana.locator('#poglavlja input').count(), svih);
+  assert.equal(await strana.locator('#poglavlja input:checked').count(), 0);
+  assert.equal(await strana.locator('#poglavlja small', { hasText: 'već u špilu' }).count(), svih);
+  await strana.click('#prikaziSkrivena');
+
+  // Obrisan špil vraća svoja poglavlja.
+  await strana.click('.spil:has-text("bez ćelije") button:has-text("Obriši")');
+  await strana.click('.spil:has-text("bez ćelije") button:has-text("Sigurno obriši?")');
+  assert.equal(await strana.locator('#poglavlja input').count(), svih - 1);
+  assert.equal(await strana.isDisabled('#napravi'), false);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('predmeti: unos, predlog sledeći put, grupisanje, izmena; zapamćen i kad špila nema', async () => {
+  const { strana, greske, kontekst } = await novaStrana();
+  await spremiPdf(strana);
+  await strana.fill('#predmet', 'Biologija');
+  await strana.click('#napravi');
+  await strana.waitForSelector('#pravljenjePoruka.ok');
+  await strana.setInputFiles('#uvozCsv', { name: 'reci.csv', mimeType: 'text/csv', buffer: Buffer.from('pas;dog\n') });
+  await strana.waitForSelector('#spiloviPoruka.ok');
+  const spisak = () => strana.locator('#spilovi > li').evaluateAll(l => l.map(x => x.classList.contains('grupa') ? '# ' + x.textContent : x.querySelector('.ime').firstChild.textContent));
+  assert.deepEqual(await spisak(), ['# Biologija', 'skripta', '# Bez predmeta', 'reci']);
+
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.deepEqual(await strana.locator('#predmetiLista option').evaluateAll(o => o.map(x => x.value)), ['Biologija']);
+  await spremiPdf(strana);
+  assert.equal(await strana.inputValue('#predmet'), 'Biologija');   // kao poslednji špil iz ovog PDF-a
+
+  await strana.click('.spil:has-text("reci") button:has-text("Kartice")');
+  assert.equal(await strana.inputValue('#izmenaPredmet'), '');
+  await strana.fill('#izmenaPredmet', 'Engleski');
+  await strana.click('#izmenaSacuvaj');
+  await strana.click('.spil:has-text("skripta") button:has-text("Obriši")');
+  await strana.click('.spil:has-text("skripta") button:has-text("Sigurno obriši?")');
+  await strana.waitForTimeout(100);
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.deepEqual(await spisak(), ['# Engleski', 'reci']);
+  assert.deepEqual(await strana.locator('#predmetiLista option').evaluateAll(o => o.map(x => x.value)), ['Biologija', 'Engleski']);
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
