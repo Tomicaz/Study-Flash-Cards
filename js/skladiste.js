@@ -1,5 +1,7 @@
 // Špilovi se čuvaju u bazi ovog artifakta na claude.ai, u privatnom delu korisnika (data/users/<id>/): vidi ih samo on,
 // sa svakog uređaja na kom je prijavljen. Ni vlasnik artifakta ih ne vidi.
+// Gost koji ne sme da upisuje u bazu artifakta (pozvan kao Viewer, ili preko linka) čuva sve isto, ali u svom
+// browseru (lokalna-baza.js): ne zauzima bazu vlasnika i ostaje samo na tom uređaju.
 //
 // Špil:     data/users/<id>/<spilId>                 { naziv, predmet, napravljen, izvor }
 // Kartice:  data/users/<id>/<spilId>/kartice/<n>     { kartice: { <idKartice>: { r, pitanje, odgovor, ef, … } } }
@@ -12,6 +14,7 @@
 // Ova strana je jedini izvor istine dok je otvorena: svaka izmena prvo menja špilove u memoriji, pa se upisuje u bazu,
 // i to jedan upis za drugim po dokumentu. Zato pravljenje kartica, učenje, uvoz i izmena ne gaze jedno drugo.
 import { novaKartica } from './ucenje.js';
+import { lokalnaBaza } from './lokalna-baza.js';
 
 const PO_DOKUMENTU = 200;
 let db = null, korisnik = null;
@@ -19,20 +22,38 @@ let spilovi = [];   // [{ id, naziv, predmet, napravljen, izvor, kartice: [{ id,
 let zapamceniPredmeti = [];
 let gradivo = [];   // [{ id, ime, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }], bez teksta
 let skupovi = [];   // ispitna pitanja: [{ id, naziv, predmet, dodato, pitanja }]
-const PODESAVANJA = 'podesavanja', GRADIVO = 'gradivo', ISPITNA = 'ispitna';   // id-ovi u kolekciji špilova; nisu špilovi
+const PODESAVANJA = 'podesavanja', GRADIVO = 'gradivo', ISPITNA = 'ispitna', PROBA = 'proba';   // u kolekciji špilova; nisu špilovi
 const ZNAKOVA_PO_DOKUMENTU = 100000;   // ćirilica je 2 bajta po znaku, pa dokument ostaje ispod 256 KiB
 
 export class GreskaSkladista extends Error {}
 const NEMA_MESTA = 'Baza aplikacije je puna. Izvezi i obriši špil koji ti ne treba, pa pokušaj ponovo.';
 
-// Povezivanje sa bazom. Vraća false ako baza nije dostupna (stranica nije otvorena u Claude-u ili korisnik nije prijavljen).
+// Povezivanje sa bazom: 'nalog' (baza artifakta, privatni deo korisnika), 'browser' (gost: baza u ovom browseru)
+// ili false (ni jedno ni drugo nije dostupno).
 export async function povezi(claude) {
   if (!claude?.use) return false;
   const [d, u] = await Promise.all([claude.use('db'), claude.use('user')]);
   const id = d && u ? await u.id() : null;
-  if (!id) return false;
-  db = d; korisnik = id;
-  return true;
+  if (id && await smePisati(d, u, id)) { db = d; korisnik = id; return 'nalog'; }
+  try { db = await lokalnaBaza(); } catch { return false; }
+  korisnik = 'gost';
+  return 'browser';
+}
+
+// Da li ovaj korisnik sme da upisuje u svoj deo baze artifakta. Platforma to kaže za članove; za goste ne kaže (null),
+// pa odlučuje probni upis: gost bez prava pisanja dobija invalid_argument.
+async function smePisati(d, u, id) {
+  const moze = await u.can?.('data.write');
+  if (moze !== null && moze !== undefined) return moze;
+  const proba = d.collection(`data/users/${id}`).doc(PROBA);
+  try {
+    await proba.set({ vreme: Date.now() });
+    await proba.delete().catch(() => {});
+    return true;
+  } catch (e) {
+    if (e?.code === 'invalid_argument') return false;
+    throw e;
+  }
 }
 
 const spilRef = id => db.collection(`data/users/${korisnik}`).doc(id);
@@ -70,7 +91,7 @@ export async function ucitaj() {
   gradivo = (await spilRef(GRADIVO).collection('knjige').get()).docs.map(d => ({ ...d.data(), id: d.id }))
     .sort((a, b) => b.sacuvano - a.sacuvano);
   skupovi = (await skupoviRef().get()).docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => b.dodato - a.dodato);
-  spilovi = await Promise.all(snimak.docs.filter(d => ![PODESAVANJA, GRADIVO, ISPITNA].includes(d.id)).map(async d => {
+  spilovi = await Promise.all(snimak.docs.filter(d => ![PODESAVANJA, GRADIVO, ISPITNA, PROBA].includes(d.id)).map(async d => {
     const delovi = await spilRef(d.id).collection('kartice').get();
     const kartice = delovi.docs.flatMap(deo => Object.entries(deo.data().kartice || {})
       .map(([id, k]) => ({ ...k, id, deo: Number(deo.id) })));
@@ -97,8 +118,8 @@ function zapamtiPredmet(predmet) {
 }
 
 // Novi špil (odmah u memoriji, upis u pozadini). izvor: podaci za nastavak pravljenja iz PDF-a, ili null.
-export function napraviSpil(naziv, { predmet = '', izvor = null } = {}) {
-  const spil = { id: crypto.randomUUID?.() || String(Date.now()), naziv, predmet, napravljen: Date.now(), izvor, kartice: [] };
+export function napraviSpil(naziv, { predmet = '', izvor = null, id = crypto.randomUUID?.() || String(Date.now()), napravljen = Date.now() } = {}) {
+  const spil = { id, naziv, predmet, napravljen, izvor, kartice: [] };
   spilovi.unshift(spil);
   const upis = Promise.all([
     upisi(spilRef(spil.id), () => spilRef(spil.id).set({ naziv, predmet, napravljen: spil.napravljen, izvor })),
@@ -191,7 +212,8 @@ export const svoGradivo = () => gradivo;
 // samo celo sačuvano gradivo.
 export async function sacuvajGradivo(id, tekst, opis) {
   const delova = Math.max(1, Math.ceil(tekst.length / ZNAKOVA_PO_DOKUMENTU));
-  const zapis = { ...opis, sacuvano: Date.now(), delova };
+  const { ime, brojStrana, usteda, upozorenje, izbaceno } = opis;
+  const zapis = { ime, brojStrana, usteda, upozorenje, izbaceno, sacuvano: Date.now(), delova };
   await Promise.all(Array.from({ length: delova }, (_, n) => {
     const ref = tekstRef(id, n);
     return upisi(ref, () => ref.set({ tekst: tekst.slice(n * ZNAKOVA_PO_DOKUMENTU, (n + 1) * ZNAKOVA_PO_DOKUMENTU) }));
@@ -227,6 +249,46 @@ export function obrisiSpil(spil) {
     ...Array.from({ length: delova }, (_, n) => upisi(deoRef(spil.id, n), () => deoRef(spil.id, n).delete())),
     upisi(spilRef(spil.id), () => spilRef(spil.id).delete()),
   ]);
+}
+
+// ---------- Rezervna kopija: sve korisnikovo u jednom JSON-u ----------
+
+const OZNAKA_KOPIJE = 'fles-kartice-rezervna-kopija';
+
+export async function rezervnaKopija() {
+  return {
+    oznaka: OZNAKA_KOPIJE, verzija: 1, napravljena: Date.now(),
+    predmeti: zapamceniPredmeti,
+    spilovi: spilovi.map(({ id, naziv, predmet, napravljen, izvor, kartice }) =>
+      ({ id, naziv, predmet, napravljen, izvor, kartice: kartice.map(k => ({ id: k.id, ...polja(k) })) })),
+    skupovi,
+    gradivo: await Promise.all(gradivo.map(async g => ({ ...g, tekst: await procitajGradivo(g.id) }))),
+  };
+}
+
+// Vraća iz kopije ono čega ovde nema (po id-u); postojeće se ne dira. Vraća koliko je čega vraćeno.
+export async function vratiKopiju(kopija) {
+  if (kopija?.oznaka !== OZNAKA_KOPIJE) throw new GreskaSkladista('Ovo nije rezervna kopija ove aplikacije.');
+  const n = { spilova: 0, gradiva: 0, skupova: 0 };
+  for (const p of kopija.predmeti || []) await zapamtiPredmet(p);
+  for (const s of kopija.spilovi || []) {
+    if (nadji(s.id)) continue;
+    const { spil, upis } = napraviSpil(s.naziv, { predmet: s.predmet || '', izvor: s.izvor || null, id: s.id, napravljen: s.napravljen });
+    await Promise.all([upis, dodajKartice(spil, [...(s.kartice || [])].sort((a, b) => a.r - b.r))]);
+    n.spilova++;
+  }
+  for (const sk of kopija.skupovi || []) {
+    if (nadjiSkup(sk.id)) continue;
+    await sacuvajSkup(sk);
+    n.skupova++;
+  }
+  for (const g of kopija.gradivo || []) {
+    if (gradivo.some(x => x.id === g.id) || typeof g.tekst !== 'string') continue;
+    await sacuvajGradivo(g.id, g.tekst, g);
+    n.gradiva++;
+  }
+  spilovi.sort((a, b) => b.napravljen - a.napravljen);
+  return n;
 }
 
 // ---------- CSV (pitanje;odgovor), kao uvoz u Anki i Quizlet ----------

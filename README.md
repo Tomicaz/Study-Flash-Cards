@@ -40,6 +40,23 @@ tokenu.
    uređaju, a ne vidi ih niko drugi, ni vlasnik artifakta. Izvoz u CSV (`pitanje;odgovor`, kroz `downloads`) i uvoz
    CSV-a, za rezervnu kopiju i za Anki/Quizlet.
 
+## Deljenje (gosti)
+
+Vlasnik deli aplikaciju na claude.ai (Share): ljude poziva mejlom kao **Viewer** (ili deli link). Gost tada:
+- ne može da menja aplikaciju;
+- pravi kartice na **svom** Claude nalogu (troši svoje ograničenje korišćenja, ne vlasnikovo);
+- ne sme da upisuje u bazu artifakta, pa se njegovi špilovi, napredak, gradivo i ispitna pitanja čuvaju u
+  **njegovom browseru** (IndexedDB, `js/lokalna-baza.js`, isti interfejs kao baza artifakta) i ne zauzimaju vlasnikovu
+  bazu. Ostaju samo na tom uređaju i browser može da ih obriše (naročito Safari na iPhone-u), pa aplikacija gostu to
+  jasno kaže i nudi **rezervnu kopiju**.
+
+Pravo upisa se određuje na početku: `user.can("data.write")`; kad platforma ne kaže (gost iz druge organizacije),
+probni upis u `data/users/<id>/proba` (gost dobija `invalid_argument`). Vlasnik i Editori čuvaju u bazi artifakta.
+
+**Rezervna kopija** (svi korisnici): jedan JSON sa špilovima (i napretkom), gradivom (sa tekstom), ispitnim
+pitanjima i predmetima. Vraćanje dodaje samo ono čega nema (po id-u). Gde preuzimanje fajlova nije dozvoljeno, kopija
+ide u clipboard, a vraća se nalepljivanjem teksta.
+
 ## Zašto ne GitHub Pages sa Claude Pro nalogom
 
 Anthropic ne dozvoljava da aplikacije van claude.ai i Claude Code-a koriste Claude pretplatu (Free, Pro, Max): to je u
@@ -75,7 +92,8 @@ js/claude.js        modeli, uputstva (kartice, kartice iz ispitnih pitanja, izdv
                     čitanje JSON-a, poruke o greškama na srpskom
 js/fajlovi.js       ispitna pitanja iz fajla: tekst iz PDF/DOCX/TXT (DOCX bez biblioteke), slike i skeniran PDF kao slike
 js/ucenje.js        SM-2
-js/skladiste.js     baza artifakta (db) i CSV
+js/skladiste.js     baza artifakta (db) ili browser (gost), CSV, rezervna kopija
+js/lokalna-baza.js  baza u browseru (IndexedDB) za goste, isti interfejs kao db
 js/tema.js          svetla/tamna tema i veličina slova (preuzeto iz Faktura)
 lib/                pdf.js 3.11 (iz Faktura)
 fontovi/            Atkinson Hyperlegible Next (OFL)
