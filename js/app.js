@@ -617,7 +617,9 @@ let nazivSkripteRucno = false;
 const nedovrsenaSkripta = sk => sk.gotovo < sk.delova || sk.odgovoreno.length < sk.pitanja.length;
 const maxSlika = sk => Math.max(2, Math.ceil(sk.pitanja.length / 5));
 const predmetGradiva = g => sviSpilovi().find(s => s.izvor?.pdf === g.id && s.predmet)?.predmet || '';
-const nazivZaSkup = sk => sk ? (sk.predmet && !sk.naziv.includes(sk.predmet) ? `${sk.predmet}: ${sk.naziv}` : sk.naziv) : '';
+// Predmet skripte: predmet knjige od koje su pravljene kartice (prva izabrana koja ga ima), inače predmet pitanja.
+const predmetSkripte = skup => izabranoGradivoSkripte().map(predmetGradiva).find(Boolean) || skup?.predmet || '';
+const nazivSkripte = skup => skup ? `Skripta - ${predmetSkripte(skup) || skup.naziv}` : '';
 const spisakBrojeva = (lista, jedno, vise) => `${lista.length === 1 ? jedno : vise} ${lista.join(', ')}`;
 
 // Izbor skupa pitanja i gradiva za novu skriptu; gradivo istog predmeta je unapred čekirano.
@@ -628,7 +630,6 @@ function formaSkripte() {
   $('skriptaSkup').value = nadjiSkup(bio) ? bio : (nadjiSkup(poslednjiSkup) ? poslednjiSkup : skupovi[0]?.id || '');
   $('skriptaBezPitanja').hidden = !!skupovi.length;
   const skup = nadjiSkup($('skriptaSkup').value);
-  if (!nazivSkripteRucno) $('skriptaNaziv').value = nazivZaSkup(skup);
   const gradivo = svoGradivo();
   const predlog = new Set(gradivo.filter(g => skup?.predmet && predmetGradiva(g) === skup.predmet).map(g => g.id));
   if (!predlog.size && gradivo.length === 1) predlog.add(gradivo[0].id);
@@ -644,6 +645,7 @@ function formaSkripte() {
     li.querySelector('span').textContent = `${g.ime} (${broj(g.brojStrana)} str.${p ? ', ' + p : ''}${g.moje ? '' : ', od vlasnika aplikacije'})`;
     return li;
   }));
+  if (!nazivSkripteRucno) $('skriptaNaziv').value = nazivSkripte(skup);
   osveziSkriptuDugme();
 }
 const izabranoGradivoSkripte = () => [...$('skriptaGradivo').querySelectorAll('input:checked')].map(c => svoGradivo().find(g => g.id === c.value)).filter(Boolean);
@@ -658,6 +660,7 @@ $('skriptaSkup').addEventListener('change', () => { gradivoSkripteRucno = null; 
 $('skriptaNaziv').addEventListener('input', () => { nazivSkripteRucno = !!$('skriptaNaziv').value.trim(); });
 $('skriptaGradivo').addEventListener('change', () => {
   gradivoSkripteRucno = new Set(izabranoGradivoSkripte().map(g => g.id));
+  if (!nazivSkripteRucno) $('skriptaNaziv').value = nazivSkripte(nadjiSkup($('skriptaSkup').value));
   osveziSkriptuDugme();
 });
 
@@ -681,7 +684,7 @@ $('napraviSkriptu').addEventListener('click', async () => {
     const tekst = knjige.length ? await tekstGradiva(knjige) : '';
     const delova = tekst ? podeliNaDelove(tekst, MAX_TOKENA_ZA_BELESKE).length : 0;
     const sk = await novaSkripta({
-      naziv: $('skriptaNaziv').value.trim() || nazivZaSkup(skup), predmet: skup.predmet || '',
+      naziv: $('skriptaNaziv').value.trim() || nazivSkripte(skup), predmet: predmetSkripte(skup),
       skup: skup.naziv, pitanja: [...skup.pitanja], gradivo: knjige.map(g => ({ id: g.id, ime: g.ime })), otisak: otisak(tekst), delova,
     });
     nazivSkripteRucno = false;
@@ -829,7 +832,7 @@ async function izveziSkriptu(sk, dugme) {
     const blob = await pdfSkripta({ naslov: sk.naziv, predmet: sk.predmet, skup: sk.skup, gradivo: sk.gradivo.map(g => g.ime),
       datum: new Date(sk.napravljena).toLocaleDateString('sr-RS'), stavke });
     poruka($('skriptaPoruka'), '');
-    await preuzmi(`${sk.naziv} - skripta za ispit.pdf`, blob, 'application/pdf', $('skriptaPoruka'));
+    await preuzmi(`${/skripta/i.test(sk.naziv) ? sk.naziv : sk.naziv + ' - skripta za ispit'}.pdf`, blob, 'application/pdf', $('skriptaPoruka'));
   } catch (e) { poruka($('skriptaPoruka'), `PDF nije napravljen: ${e.message || e}`, 'err'); }
   dugme.disabled = false;
 }

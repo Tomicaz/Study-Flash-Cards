@@ -47,7 +47,8 @@ tokenu.
 
 ## Skripta za ispit
 
-Za izabran skup ispitnih pitanja i izabrano gradivo Claude pravi skriptu sa celim odgovorima, u dva koraka:
+Za izabran skup ispitnih pitanja i izabrano gradivo Claude pravi skriptu sa celim odgovorima. Naziv je sam „Skripta -
+predmet“: predmet knjige od koje su pravljene kartice, inače predmet ispitnih pitanja (može da se promeni). Dva koraka:
 1. **Beleške:** gradivo se deli na delove od ~16.000 tokena; iz svakog dela Claude izdvaja beleške za pitanja na koja taj
    deo odgovara (samo iz teksta). Ako odgovor ne stane, deo se deli na pola (najviše dva puta).
 2. **Odgovori:** za svako pitanje jedna poruka sa svim njegovim beleškama. Claude vraća okvir „Ukratko“ (2–4 stavke),
