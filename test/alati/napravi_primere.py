@@ -1,0 +1,71 @@
+# Pravi PDF-ove za testove (test/primeri/). Pokreće se ručno samo kad treba promeniti primere:
+#   pip install reportlab && python3 test/alati/napravi_primere.py
+# skripta.pdf: 6 strana sa zaglavljem, podnožjem i brojem strane, sadržajem sa tačkicama, naslovima, rečima rastavljenim
+#              crticom i pasusom koji prelazi na sledeću stranu.
+# sken.pdf:    3 strane koje su samo slika (kao sken bez OCR-a).
+from pathlib import Path
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas
+
+PRIMERI = Path(__file__).resolve().parent.parent / 'primeri'
+PRIMERI.mkdir(exist_ok=True)
+pdfmetrics.registerFont(TTFont('D', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'))
+pdfmetrics.registerFont(TTFont('DB', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'))
+S, V = A4
+
+STRANE = [
+    [('n', 'Sadržaj'), ('t', 'Ćelija i njeni delovi ........................ 2'), ('t', 'Fotosinteza ........................ 4')],
+    [('n', 'Ćelija i njeni delovi'),
+     ('t', 'Ćelija je osnovna jedinica građe i funkcije svih živih bića. Svaka ćelija je obavijena membranom koja kontro-'),
+     ('t', 'liše prolazak materija.'),
+     ('p', ''),
+     ('t', 'Jedro sadrži naslednu materiju, DNK. Mitohondrije su mesto ćelijskog disanja i proizvode energiju u obliku ATP-a.')],
+    [('t', 'Ribozomi sintetišu proteine. Endoplazmatični retikulum prenosi materije kroz ćeliju, a Goldžijev aparat'),
+     ('t', 'pakuje i šalje proteine. Ćelijski zid postoji kod biljaka, gljiva i bakterija i daje čvrstinu ćeliji, dok')],
+    [('t', 'životinjske ćelije nemaju ćelijski zid.'),
+     ('n', 'Fotosinteza'),
+     ('t', 'Fotosinteza je proces u kom biljke pomoću svetlosne energije od ugljen-dioksida i vode prave glukozu i kiseonik.')],
+    [('t', 'Odvija se u hloroplastima, koji sadrže zeleni pigment hlorofil. Opšta jednačina je 6CO2 + 6H2O → C6H12O6 + 6O2.')],
+    [('t', 'Svetla faza se odvija u tilakoidima, a tamna faza (Kalvinov ciklus) u stromi hloroplasta.')],
+]
+
+c = canvas.Canvas(str(PRIMERI / 'skripta.pdf'), pagesize=A4)
+for i, strana in enumerate(STRANE, start=1):
+    c.setFont('D', 9)
+    c.drawString(60, V - 40, 'Biologija za prvi razred – skripta')
+    c.drawString(60, 40, 'Priredio: Studentski centar')
+    c.drawRightString(S - 60, 40, str(i))
+    y = V - 100
+    for vrsta, tekst in strana:
+        if vrsta == 'n':
+            y -= 10
+            c.setFont('DB', 16)
+            c.drawString(60, y, tekst)
+            y -= 30
+        elif vrsta == 'p':
+            y -= 10
+        else:
+            c.setFont('D', 11)
+            # dugačak red se prelama ručno, kao u knjizi
+            reci, red = tekst.split(' '), ''
+            for r in reci:
+                if pdfmetrics.stringWidth(red + ' ' + r, 'D', 11) > S - 120:
+                    c.drawString(60, y, red); y -= 15; red = r
+                else:
+                    red = (red + ' ' + r).strip()
+            c.drawString(60, y, red); y -= 15
+    c.showPage()
+c.save()
+
+c = canvas.Canvas(str(PRIMERI / 'sken.pdf'), pagesize=A4)
+for i in range(3):
+    c.setFillGray(0.85)
+    c.rect(40, 40, S - 80, V - 80, fill=1, stroke=0)
+    c.setFillGray(0.3)
+    for j in range(30):
+        c.rect(70, V - 100 - j * 22, S - 140 - (j % 4) * 40, 8, fill=1, stroke=0)
+    c.showPage()
+c.save()
+print('napravljeno:', *sorted(p.name for p in PRIMERI.glob('*.pdf')))

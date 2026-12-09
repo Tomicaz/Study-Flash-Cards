@@ -1,0 +1,49 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { novaKartica, oceni, zaUcenje, opisRazmaka, DAN } from '../js/ucenje.js';
+import { uCsv, izCsv } from '../js/skladiste.js';
+
+const T = Date.UTC(2026, 0, 1);
+
+test('SM-2: dobro → 1 dan, 6 dana, pa razmak × faktor', () => {
+  let k = novaKartica('p', 'o');
+  k = oceni(k, 4, T); assert.equal(k.razmak, 1);
+  k = oceni(k, 4, T); assert.equal(k.razmak, 6);
+  k = oceni(k, 4, T); assert.equal(k.razmak, 15);
+  assert.equal(k.sledeci, T + 15 * DAN);
+});
+
+test('SM-2: opet vraća karticu za 10 minuta i smanjuje lakoću, ne ispod 1,3', () => {
+  let k = oceni(oceni(novaKartica('p', 'o'), 4, T), 4, T);
+  k = oceni(k, 1, T);
+  assert.equal(k.ponavljanja, 0);
+  assert.equal(k.sledeci, T + 10 * 60 * 1000);
+  for (let i = 0; i < 20; i++) k = oceni(k, 1, T);
+  assert.equal(k.ef, 1.3);
+});
+
+test('lako povećava lakoću, teško skraćuje razmak', () => {
+  const k = oceni(oceni(novaKartica('p', 'o'), 4, T), 4, T);
+  assert.ok(oceni(k, 5, T).ef > k.ef);
+  assert.ok(oceni(k, 3, T).razmak < oceni(k, 4, T).razmak);
+  assert.equal(opisRazmaka(novaKartica('p', 'o'), 1, T), '10 min');
+  assert.equal(opisRazmaka(novaKartica('p', 'o'), 4, T), '1 dan');
+});
+
+test('za učenje: samo dospele, najstarije prve', () => {
+  const a = { ...novaKartica('a', 'a'), sledeci: T - 5 };
+  const b = { ...novaKartica('b', 'b'), sledeci: T - 10 };
+  const c = { ...novaKartica('c', 'c'), sledeci: T + 10 };
+  assert.deepEqual(zaUcenje([a, b, c], T).map(k => k.pitanje), ['b', 'a']);
+});
+
+test('CSV: izvoz pa uvoz daje iste kartice (navodnici, ; i novi redovi)', () => {
+  const kartice = [novaKartica('Šta je "ATP"?', 'Nosilac energije; adenozin-trifosfat'), novaKartica('Dva\nreda', 'ok')];
+  const nazad = izCsv(uCsv(kartice));
+  assert.deepEqual(nazad.map(k => [k.pitanje, k.odgovor]), kartice.map(k => [k.pitanje, k.odgovor]));
+});
+
+test('CSV: zarez i tab kao razdvajač, prazni redovi se preskaču', () => {
+  assert.deepEqual(izCsv('a,b\n\nc,d\n').map(k => k.pitanje), ['a', 'c']);
+  assert.deepEqual(izCsv('a\tb\r\nc\td').map(k => k.odgovor), ['b', 'd']);
+});

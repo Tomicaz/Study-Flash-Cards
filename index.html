@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1d5c87">
+<!-- Bezbednost: stranica učitava samo svoje fajlove i razgovara samo sa Claude API-jem (ključ korisnika ne ide nigde drugde). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.anthropic.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Fleš kartice iz PDF-a</title>
+<link rel="stylesheet" href="css/stil.css">
+<script src="js/tema.js"></script>
+<script src="lib/pdf.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <div>
+    <h1>Fleš kartice iz PDF-a</h1>
+    <p>Učitaj OCR-ovanu skriptu ili knjigu. Tekst se sređuje u ovom browseru, Claude od njega pravi kartice, a ti učiš sa ponavljanjem u razmacima.</p>
+  </div>
+  <div class="prikaz">
+    <label class="prekidac"><input type="checkbox" id="temaPrekidac" role="switch"><span class="klizac" aria-hidden="true"></span>Tamna tema</label>
+    <div class="velicina" role="group" aria-label="Veličina slova">
+      <button type="button" class="velicina-aa" id="slovaVrati" title="Veličina slova; klik vraća na 100%"><span aria-hidden="true">A<small>a</small></span><span id="slovaProcenat"></span></button>
+      <button type="button" id="slovaVece" title="Veća slova" aria-label="Veća slova">▲</button>
+      <button type="button" id="slovaManje" title="Manja slova" aria-label="Manja slova">▼</button>
+    </div>
+  </div>
+</div></header>
+
+<main class="wrap">
+  <section class="card ucenje" id="ucenje" hidden aria-live="polite">
+    <h2 id="ucenjeNaslov">Učenje</h2>
+    <div class="kartica">
+      <div id="ucenjePitanje"></div>
+      <div class="odgovor" id="ucenjeOdgovor" hidden></div>
+    </div>
+    <div class="red" style="margin-top:12px" id="prikaziRed"><button type="button" class="btn plava" id="prikaziOdgovor" style="flex:1">Prikaži odgovor (razmak)</button></div>
+    <div class="ocene" id="ocene" hidden></div>
+    <div class="akcije"><span class="stanje" id="ucenjeStanje"></span><button type="button" class="btn" id="zavrsiUcenje">Završi učenje</button></div>
+  </section>
+
+  <section class="card" id="kljucKartica">
+    <h2><span class="step">1</span>Claude API ključ</h2>
+    <div class="red">
+      <label class="f">API ključ (počinje sa sk-ant-)
+        <input type="password" id="kljuc" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+      </label>
+      <label class="f">Model (cena za milion tokena: ulaz / izlaz)
+        <select id="model"></select>
+      </label>
+    </div>
+    <p class="note"><label class="cek"><input type="checkbox" id="zapamtiKljuc"> Zapamti ključ na ovom uređaju</label></p>
+    <p class="note">Ključ se pravi na <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> i troši tvoj kredit. Ostaje samo u ovom browseru i šalje se jedino Anthropic-u. Ako nije označeno „Zapamti“, briše se kad zatvoriš karticu. Na tuđem računaru ga ne pamti.</p>
+  </section>
+
+  <section class="card">
+    <h2><span class="step">2</span>PDF (skripta ili knjiga)</h2>
+    <div class="red">
+      <label class="filebtn plava" id="pdfDugme">Izaberi PDF<input type="file" id="pdf" accept="application/pdf,.pdf"></label>
+      <span id="pdfIme" class="prazno">Nije izabran fajl.</span>
+    </div>
+    <progress id="citanjeNapredak" hidden></progress>
+    <div id="pdfPoruka" class="msg" hidden></div>
+    <div id="pdfRezultat" hidden>
+      <ul class="brojke">
+        <li>Strana: <b id="brStrana"></b></li>
+        <li>Delova za slanje: <b id="brDelova"></b></li>
+        <li>Tokena: <b id="brTokena"></b> (<span id="ustedeno"></span>)</li>
+        <li>Procena cene: <b id="procenaCene"></b></li>
+      </ul>
+      <div class="red" style="margin-top:12px">
+        <label class="f">Koliko kartica
+          <select id="gustina">
+            <option value="malo">Malo: samo najvažnije</option>
+            <option value="srednje" selected>Srednje: svi važni pojmovi</option>
+            <option value="mnogo">Mnogo: skoro sve za ispit</option>
+          </select>
+        </label>
+        <label class="f">Naziv špila
+          <input type="text" id="nazivSpila">
+        </label>
+      </div>
+      <div class="red" style="margin-top:12px">
+        <button type="button" class="btn zelena" id="napravi">Napravi kartice</button>
+        <button type="button" class="btn crvena" id="otkazi" hidden>Otkaži</button>
+      </div>
+      <progress id="pravljenjeNapredak" hidden></progress>
+      <div id="pravljenjePoruka" class="msg" hidden></div>
+      <details>
+        <summary>Tekst koji se šalje Claude-u</summary>
+        <p class="note">Ovo je sav tekst iz PDF-a, sređen da troši što manje tokena: bez zaglavlja, podnožja, brojeva strana i tačkica iz sadržaja, sa spojenim rečima i pasusima. Naslovi počinju sa „##“.</p>
+        <textarea class="tekst" id="ocistenTekst" readonly></textarea>
+        <div class="red" style="margin-top:8px"><button type="button" class="btn" id="preuzmiTekst">Preuzmi kao .txt</button></div>
+      </details>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span class="step">3</span>Špilovi</h2>
+    <ul class="spilovi" id="spilovi"></ul>
+    <div class="red" style="margin-top:12px">
+      <label class="filebtn">Uvezi CSV<input type="file" id="uvozCsv" accept=".csv,.tsv,.txt,text/csv"></label>
+    </div>
+    <p class="note">Kartice i napredak se čuvaju samo u ovom browseru. Izvoz u CSV (pitanje;odgovor) služi za rezervnu kopiju i za prenos u Anki ili Quizlet.</p>
+    <div id="spiloviPoruka" class="msg" hidden></div>
+  </section>
+
+  <section class="card" id="izmena" hidden>
+    <h2 id="izmenaNaslov">Kartice</h2>
+    <div class="red">
+      <button type="button" class="btn zelena" id="izmenaSacuvaj">Sačuvaj izmene</button>
+      <button type="button" class="btn plava" id="izmenaDodaj">Dodaj karticu</button>
+      <button type="button" class="btn" id="izmenaZatvori">Zatvori</button>
+    </div>
+    <ul class="lista-kartica" id="izmenaLista"></ul>
+  </section>
+</main>
+</body>
+</html>
