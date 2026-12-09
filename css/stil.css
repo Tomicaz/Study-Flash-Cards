@@ -20,11 +20,26 @@
   --ok: #7fd3a4; --ok-bg: #173226; --warn: #f0c473; --warn-bg: #352a10; --err: #f5a198; --err-bg: #3a1a17; --info-bg: #1d2a33;
   color-scheme: dark;
 }
-.plava { --boja: #1d5c87; } .zelena { --boja: #2e7d32; } .crvena { --boja: #a8241c; } .narandzasta { --boja: #a35f00; } .tamnosiva { --boja: #3f4d55; }
+/* Dugmad u bojama po nameni (zelena čuva i počinje, plava otvara i dodaje, crvena briše, narandžasta menja).
+   Iste nijanse kao u Fakturama, Repru i Utrošku. */
+.plava { --boja: #1d5c87; } .zelena { --boja: #2e7d32; } .crvena { --boja: #a8241c; }
+.narandzasta { --boja: #a35f00; } .tirkizna { --boja: #00796b; } .ljubicasta { --boja: #6b5b95; } .tamnosiva { --boja: #3f4d55; }
 :root[data-tema="tamna"] .plava { --boja: #255c86; } :root[data-tema="tamna"] .zelena { --boja: #2a6a2d; }
 :root[data-tema="tamna"] .crvena { --boja: #a32e25; } :root[data-tema="tamna"] .narandzasta { --boja: #8a5000; }
+:root[data-tema="tamna"] .tirkizna { --boja: #00695c; } :root[data-tema="tamna"] .ljubicasta { --boja: #5e4f86; }
 :root[data-tema="tamna"] .tamnosiva { --boja: #4d5a62; }
-:root :is(.btn, .filebtn):is(.plava, .zelena, .crvena, .narandzasta, .tamnosiva) { background: var(--boja); border-color: var(--boja); color: #fff; }
+:root :is(.btn, .filebtn):is(.plava, .zelena, .crvena, .narandzasta, .tirkizna, .ljubicasta, .tamnosiva) { background: var(--boja); border-color: var(--boja); color: #fff; }
+
+/* Boje kartica (kao u Fakturama): traka u boji na vrhu kartice i broj koraka u istoj boji. */
+[data-boja="plava"] { --boja-kartice: #1d5c87; } [data-boja="narandzasta"] { --boja-kartice: #a35f00; }
+[data-boja="zelena"] { --boja-kartice: #2e7d32; } [data-boja="ljubicasta"] { --boja-kartice: #6b5b95; }
+[data-boja="tirkizna"] { --boja-kartice: #00796b; } [data-boja="siva"] { --boja-kartice: #546e7a; }
+:root[data-tema="tamna"] [data-boja="plava"] { --boja-kartice: #6fb1de; } :root[data-tema="tamna"] [data-boja="narandzasta"] { --boja-kartice: #e3a64a; }
+:root[data-tema="tamna"] [data-boja="zelena"] { --boja-kartice: #6cc070; } :root[data-tema="tamna"] [data-boja="ljubicasta"] { --boja-kartice: #a998d6; }
+:root[data-tema="tamna"] [data-boja="tirkizna"] { --boja-kartice: #4db6ac; } :root[data-tema="tamna"] [data-boja="siva"] { --boja-kartice: #90a4ae; }
+.card[data-boja] { border-top: 4px solid var(--boja-kartice); }
+[data-boja] .step { background: var(--boja-kartice); color: #fff; }
+:root[data-tema="tamna"] [data-boja] .step { color: var(--accent-ink); }
 :is(.btn:not(:disabled), .filebtn):hover { filter: brightness(.9); }
 :root[data-tema="tamna"] :is(.btn:not(:disabled), .filebtn):hover { filter: brightness(1.15); }
 
@@ -70,8 +85,8 @@ textarea.tekst { min-height: 260px; font-size: 15px; }
 .cek input { width: 18px; height: 18px; }
 .msg { margin-top: 12px; padding: 10px 14px; border-radius: 4px; font-size: 16px; border: 1px solid transparent; background: var(--info-bg); }
 .msg.ok { background: var(--ok-bg); color: var(--ok); }
-.msg.warn { background: var(--warn-bg); color: var(--warn); }
-.msg.err { background: var(--err-bg); color: var(--err); font-weight: 600; }
+.msg.warn { background: var(--warn-bg); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); font-weight: 500; }
+.msg.err { background: var(--err-bg); color: var(--err); border-color: color-mix(in srgb, var(--err) 40%, transparent); }
 .brojke { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 12px 0 0; padding: 0; list-style: none; }
 .brojke li { font-variant-numeric: tabular-nums; }
 .brojke b { font-weight: 700; }

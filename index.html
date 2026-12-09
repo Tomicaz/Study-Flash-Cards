@@ -30,7 +30,7 @@
 </div></header>
 
 <main class="wrap">
-  <section class="card ucenje" id="ucenje" hidden aria-live="polite">
+  <section class="card ucenje" id="ucenje" data-boja="tirkizna" hidden aria-live="polite">
     <h2 id="ucenjeNaslov">Učenje</h2>
     <div class="kartica">
       <div id="ucenjePitanje"></div>
@@ -41,7 +41,7 @@
     <div class="akcije"><span class="stanje" id="ucenjeStanje"></span><button type="button" class="btn" id="zavrsiUcenje">Završi učenje</button></div>
   </section>
 
-  <section class="card" id="kljucKartica">
+  <section class="card" id="kljucKartica" data-boja="ljubicasta">
     <h2><span class="step">1</span>Claude API ključ</h2>
     <div class="red">
       <label class="f">API ključ (počinje sa sk-ant-)
@@ -55,7 +55,7 @@
     <p class="note">Ključ se pravi na <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> i troši tvoj kredit. Ostaje samo u ovom browseru i šalje se jedino Anthropic-u. Ako nije označeno „Zapamti“, briše se kad zatvoriš karticu. Na tuđem računaru ga ne pamti.</p>
   </section>
 
-  <section class="card">
+  <section class="card" data-boja="plava">
     <h2><span class="step">2</span>PDF (skripta ili knjiga)</h2>
     <div class="red">
       <label class="filebtn plava" id="pdfDugme">Izaberi PDF<input type="file" id="pdf" accept="application/pdf,.pdf"></label>
@@ -81,7 +81,7 @@
         </label>
         <label class="f">Kada
           <select id="nacin">
-            <option value="batch" selected>Upola cene: gotovo za nekoliko minuta do nekoliko sati</option>
+            <option value="batch" selected>Upola cene, gotovo kasnije</option>
             <option value="odmah">Odmah, puna cena</option>
           </select>
         </label>
@@ -104,7 +104,7 @@
     </div>
   </section>
 
-  <section class="card">
+  <section class="card" data-boja="zelena">
     <h2><span class="step">3</span>Špilovi</h2>
     <ul class="spilovi cekanje" id="cekanje" hidden></ul>
     <ul class="spilovi" id="spilovi"></ul>
@@ -115,7 +115,7 @@
     <div id="spiloviPoruka" class="msg" hidden></div>
   </section>
 
-  <section class="card" id="izmena" hidden>
+  <section class="card" id="izmena" data-boja="narandzasta" hidden>
     <h2 id="izmenaNaslov">Kartice</h2>
     <div class="red">
       <button type="button" class="btn zelena" id="izmenaSacuvaj">Sačuvaj izmene</button>
