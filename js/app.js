@@ -1,6 +1,6 @@
 // Tok aplikacije: ključ → PDF → sređen tekst → kartice (Claude) → špil → učenje.
 import { ocistiDokument, proveraOcr, podeliNaDelove, procenaTokena } from './tekst.js';
-import { MODELI, klijent, karticeZaDeo, procenaCene, cena, GreskaClaude, posaljiBatch, stanjeBatcha, otkaziBatch, rezultatiBatcha, BATCH_POPUST } from './claude.js';
+import { MODELI, klijent, karticeZaDeo, procenaCene, cena, GreskaClaude } from './claude.js';
 import { novaKartica, oceni, zaUcenje, opisRazmaka, OCENE } from './ucenje.js';
 import { ucitajSpilove, sacuvajSpilove, noviSpil, uCsv, izCsv } from './skladiste.js';
 
@@ -30,18 +30,12 @@ function sacuvajKljuc() {
   if (zapamti.checked && v) localStorage.setItem('kljuc', v);
   else localStorage.removeItem('kljuc');
 }
-let kucanje = null;
-kljuc.addEventListener('input', () => {
-  sacuvajKljuc();
-  osveziDugme();
-  clearTimeout(kucanje);
-  kucanje = setTimeout(proveriBatcheve, 800);   // stanje poslova na čekanju, kad se ključ unese
-});
+kljuc.addEventListener('input', () => { sacuvajKljuc(); osveziDugme(); });
 zapamti.addEventListener('change', sacuvajKljuc);
 izborModela.addEventListener('change', () => { localStorage.setItem('model', izborModela.value); prikaziProcenu(); });
-const nacin = $('nacin');
-nacin.value = localStorage.getItem('nacin') || 'batch';
-nacin.addEventListener('change', () => { localStorage.setItem('nacin', nacin.value); prikaziProcenu(); });
+// Batch (upola cene) je bio ponuđen, ali Anthropic ne dozvoljava Batch API iz browsera (CORS), pa je uklonjen.
+localStorage.removeItem('batch-poslovi');
+localStorage.removeItem('nacin');
 
 // ---------- 2. PDF → sređen tekst ----------
 
@@ -125,8 +119,7 @@ function skratiSpisak(brojevi) {
 
 function prikaziProcenu() {
   if (!dokument) return;
-  const popust = nacin.value === 'batch' ? BATCH_POPUST : 1;
-  $('procenaCene').textContent = dolari(procenaCene(izborModela.value, dokument.tokena, dokument.delovi.length, popust));
+  $('procenaCene').textContent = dolari(procenaCene(izborModela.value, dokument.tokena, dokument.delovi.length));
 }
 
 $('preuzmiTekst').addEventListener('click', () => {
@@ -145,7 +138,6 @@ function osveziDugme() {
 
 $('napravi').addEventListener('click', async () => {
   if (!dokument || kontroler) return;
-  if (nacin.value === 'batch') return posaljiNaCekanje();
   const api = klijent(kljuc.value.trim());
   const modelId = izborModela.value;
   const spilovi = ucitajSpilove();
@@ -191,103 +183,6 @@ $('napravi').addEventListener('click', async () => {
 });
 
 $('otkazi').addEventListener('click', () => kontroler?.abort());
-
-// ---------- Batch: upola cene, kartice stižu kasnije ----------
-// Poslati poslovi se pamte u browseru; stanje se proverava kad se strana otvori i svakog minuta dok je otvorena.
-// Anthropic čuva rezultate 29 dana, pa se kartice mogu preuzeti i ako se strana zatvori pre kraja.
-
-const POSLOVI = 'batch-poslovi';
-const ucitajPoslove = () => { try { return JSON.parse(localStorage.getItem(POSLOVI)) || []; } catch { return []; } };
-const sacuvajPoslove = p => localStorage.setItem(POSLOVI, JSON.stringify(p));
-
-async function posaljiNaCekanje() {
-  const dugme = $('napravi');
-  dugme.disabled = true;
-  poruka($('pravljenjePoruka'), `Šaljem ${broj(dokument.delovi.length)} delova…`);
-  try {
-    const modelId = izborModela.value;
-    const batch = await posaljiBatch(klijent(kljuc.value.trim()), { modelId, gustina: $('gustina').value, delovi: dokument.delovi, izvor: dokument.ime });
-    sacuvajPoslove([...ucitajPoslove(), { id: batch.id, modelId, naziv: $('nazivSpila').value.trim() || dokument.ime, delova: dokument.delovi.length, poslat: Date.now() }]);
-    poruka($('pravljenjePoruka'), 'Poslato. Kartice obično stižu za nekoliko minuta do sat vremena (najviše 24 h). Špil se pojavljuje sam ispod, u koraku 3. Stranu možeš i da zatvoriš; kartice se preuzimaju kad je ponovo otvoriš (isti browser, isti ključ).', 'ok');
-    prikaziCekanje();
-    zakaziProveru();
-  } catch (e) {
-    poruka($('pravljenjePoruka'), e.message, 'err');
-  } finally {
-    osveziDugme();
-  }
-}
-
-function prikaziCekanje(stanja = {}) {
-  const poslovi = ucitajPoslove();
-  const lista = $('cekanje');
-  lista.hidden = !poslovi.length;
-  lista.replaceChildren(...poslovi.map(p => {
-    const li = document.createElement('li');
-    li.className = 'spil';
-    li.innerHTML = '<div class="ime"></div><div class="dugmad"></div>';
-    const st = stanja[p.id];
-    const gotovo = st ? st.request_counts.succeeded + st.request_counts.errored + st.request_counts.canceled + st.request_counts.expired : 0;
-    const opis = !kljuc.value.trim() ? 'čeka; unesi API ključ (korak 1) da se proveri stanje'
-      : st?.greska ? st.greska
-      : st ? `Claude radi: gotovo ${broj(gotovo)} od ${broj(p.delova)} delova` : 'proveravam stanje…';
-    li.querySelector('.ime').append(p.naziv, Object.assign(document.createElement('small'), { textContent: `Upola cene, poslato ${new Date(p.poslat).toLocaleString('sr-RS', { dateStyle: 'short', timeStyle: 'short' })}: ${opis}` }));
-    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'btn crvena', textContent: 'Otkaži' });
-    b.addEventListener('click', async () => {
-      if (!confirm(`Otkazati pravljenje špila „${p.naziv}“? Delovi koji su već gotovi se ipak naplaćuju i stižu kao špil.`)) return;
-      try { await otkaziBatch(klijent(kljuc.value.trim()), p.id); proveriBatcheve(); }
-      catch (e) { poruka($('spiloviPoruka'), e.message, 'err'); }
-    });
-    li.querySelector('.dugmad').append(b);
-    return li;
-  }));
-}
-
-let proveraTajmer = null, proveraTraje = false;
-function zakaziProveru() {
-  clearTimeout(proveraTajmer);
-  if (ucitajPoslove().length) proveraTajmer = setTimeout(proveriBatcheve, 60_000);
-}
-
-async function proveriBatcheve() {
-  const poslovi = ucitajPoslove();
-  if (!poslovi.length || proveraTraje) return;
-  if (!kljuc.value.trim()) { prikaziCekanje(); return; }
-  proveraTraje = true;
-  const api = klijent(kljuc.value.trim());
-  const stanja = {};
-  try {
-    for (const p of poslovi) {
-      try {
-        const st = await stanjeBatcha(api, p.id);
-        stanja[p.id] = st;
-        if (st.processing_status === 'ended') await preuzmiBatch(api, p);
-      } catch (e) {
-        stanja[p.id] = { greska: e.message };
-      }
-    }
-  } finally {
-    proveraTraje = false;
-  }
-  prikaziCekanje(stanja);
-  zakaziProveru();
-}
-
-async function preuzmiBatch(api, posao) {
-  const rez = await rezultatiBatcha(api, posao.id);
-  const spilovi = ucitajSpilove();
-  if (rez.kartice.length) {
-    const spil = noviSpil(posao.naziv);
-    spil.kartice = rez.kartice.map(k => novaKartica(k.pitanje, k.odgovor));
-    spilovi.unshift(spil);
-    if (!sacuvajSpilove(spilovi)) { poruka($('spiloviPoruka'), 'Nema mesta u browseru za nove kartice. Obriši neki špil pa otvori stranu ponovo.', 'err'); return; }
-  }
-  sacuvajPoslove(ucitajPoslove().filter(p => p.id !== posao.id));
-  const potroseno = `Potrošeno ${broj(rez.potrosnja.ulaz)} + ${broj(rez.potrosnja.izlaz)} tokena, ${dolari(cena(posao.modelId, rez.potrosnja, BATCH_POPUST))}.`;
-  const tekst = rez.kartice.length ? `Stigao je špil „${posao.naziv}“: ${broj(rez.kartice.length)} kartica. ${potroseno}` : `Za „${posao.naziv}“ nije napravljena nijedna kartica. ${potroseno}`;
-  poruka($('spiloviPoruka'), rez.preskoceni.length ? `${tekst} Preskočeno: ${rez.preskoceni.join(' ')}` : tekst, rez.kartice.length && !rez.preskoceni.length ? 'ok' : 'warn');
-  prikaziSpilove();
-}
 
 // ---------- 3. Špilovi ----------
 
@@ -466,5 +361,3 @@ document.addEventListener('keydown', e => {
 
 prikaziSpilove();
 osveziDugme();
-prikaziCekanje();
-proveriBatcheve();

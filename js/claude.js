@@ -97,52 +97,6 @@ export async function karticeZaDeo(api, { modelId, gustina, deo, izvor, signal }
   return karticeIzPoruke(poruka);
 }
 
-// ---------- Batch: upola cene, rezultat za nekoliko minuta do nekoliko sati (najviše 24 h) ----------
-// Batch ne prima `fallbacks`, pa deo koji bezbednosni filter odbije ostaje preskočen.
-
-export async function posaljiBatch(api, { modelId, gustina, delovi, izvor }) {
-  const m = model(modelId);
-  try {
-    return await api.messages.batches.create({
-      requests: delovi.map((deo, i) => ({ custom_id: `deo-${i}`, params: zahtevZaDeo(m, { gustina, deo, izvor }) })),
-    });
-  } catch (e) { throw prevedi(e); }
-}
-
-export async function stanjeBatcha(api, id) {
-  try { return await api.messages.batches.retrieve(id); } catch (e) { throw prevedi(e); }
-}
-
-export async function otkaziBatch(api, id) {
-  try { return await api.messages.batches.cancel(id); } catch (e) { throw prevedi(e); }
-}
-
-// Rezultati završenog batch-a, po redu delova: { kartice, potrosnja, preskoceni: ['deo 3: …'] }.
-export async function rezultatiBatcha(api, id) {
-  const poDelu = [];
-  const potrosnja = { ulaz: 0, izlaz: 0 };
-  const preskoceni = [];
-  try {
-    for await (const r of await api.messages.batches.results(id)) {
-      const i = Number(r.custom_id.replace('deo-', ''));
-      if (r.result.type === 'succeeded') {
-        try {
-          const rez = karticeIzPoruke(r.result.message);
-          poDelu[i] = rez.kartice;
-          potrosnja.ulaz += rez.potrosnja.ulaz; potrosnja.izlaz += rez.potrosnja.izlaz;
-        } catch (e) {
-          if (e.potrosnja) { potrosnja.ulaz += e.potrosnja.ulaz; potrosnja.izlaz += e.potrosnja.izlaz; }
-          preskoceni.push(`deo ${i + 1}: ${e.message}`);
-        }
-      } else {
-        const zasto = { errored: `greška (${r.result.error?.error?.message || r.result.error?.type || 'nepoznata'})`, canceled: 'otkazan', expired: 'isteklo vreme (24 h)' }[r.result.type] || r.result.type;
-        preskoceni.push(`deo ${i + 1}: ${zasto}.`);
-      }
-    }
-  } catch (e) { throw prevedi(e); }
-  return { kartice: poDelu.flat().filter(Boolean), potrosnja, preskoceni };
-}
-
 function prevedi(e) {
   if (e instanceof Anthropic.APIUserAbortError || e?.name === 'AbortError') return new GreskaClaude('Otkazano.', { kraj: true });
   if (e instanceof Anthropic.AuthenticationError) return new GreskaClaude('API ključ nije ispravan. Proverite ga na console.anthropic.com.', { kraj: true });
@@ -158,8 +112,6 @@ function prevedi(e) {
 }
 
 // Procena cene u dolarima: ceo tekst + uputstva na ulazu, a kartice na izlazu.
-// Batch je upola cene (popust 0,5).
-export const BATCH_POPUST = 0.5;
 export function procenaCene(modelId, tokenaTeksta, brojDelova, popust = 1) {
   const m = model(modelId);
   const ulaz = tokenaTeksta + brojDelova * 500;
