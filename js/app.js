@@ -4,7 +4,7 @@
 import { ocistiDokument, proveraOcr, podeliNaDelove, poglavlja } from './tekst.js';
 import { MODELI, model, karticeZaDeo, GreskaClaude } from './claude.js';
 import { novaKartica, oceni, redZaUcenje, opisRazmaka, OCENE } from './ucenje.js';
-import { povezi, ucitaj, sviSpilovi, nadji, predmeti, napraviSpil, izmeniPredmet, izmeniIzvor, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv } from './skladiste.js';
+import { povezi, ucitaj, sviSpilovi, nadji, predmeti, napraviSpil, izmeniPredmet, izmeniIzvor, svoGradivo, sacuvajGradivo, procitajGradivo, obrisiGradivo, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv } from './skladiste.js';
 
 const $ = id => document.getElementById(id);
 const MAX_TOKENA_PO_DELU = 8000;   // jedan deo = jedan zahtev Claude-u; manji delovi = ujednačenije kartice
@@ -51,6 +51,7 @@ async function pokreni() {
   }
   spremno = true;
   $('veza').hidden = true;
+  prikaziGradivo();
   $('preuzmiTekst').hidden = !downloads;
   if (!sample) poruka($('pdfPoruka'), 'Claude nije dostupan u ovom prikazu, pa se kartice ne mogu praviti. Učenje i uvoz CSV-a rade.', 'warn');
   prikaziSpilove();
@@ -121,25 +122,21 @@ $('pdf').addEventListener('change', async e => {
     const rez = ocistiDokument(strane);
     const ocr = proveraOcr(rez);
     if (!ocr.ok) { poruka($('pdfPoruka'), ocr.razlog, 'err'); return; }
-    dokument = { ime: fajl.name.replace(/\.pdf$/i, ''), pdf: otisak(rez.tekst), sveVidljivo: false,
-      poglavlja: poglavlja(rez.tekst).map(p => ({ ...p, otisak: otisak(p.tekst) })) };
-    const upozorenje = rez.prazneStrane.length
-      ? `Strane bez teksta (preskočene): ${skratiSpisak(rez.prazneStrane)}. Ako na njima ima gradiva, PDF nije potpuno OCR-ovan.`
-      : '';
-    poruka($('pdfPoruka'), upozorenje || 'PDF je pročitan. Tekst je spreman za slanje.', upozorenje ? 'warn' : 'ok');
-    $('brStrana').textContent = broj(rez.brojStrana);
-    const usteda = Math.max(0, Math.round((1 - rez.tekst.length / Math.max(1, sirovo)) * 100));
-    $('ustedeno').textContent = `${usteda}% manje od sirovog teksta`;
-    prikaziPoglavlja();
-    $('izbaceno').hidden = !rez.izbaceno.length;
-    $('izbaceno').textContent = rez.izbaceno.length
-      ? `Izbačeno kao deo bez gradiva (ne šalje se): ${rez.izbaceno.map(d => `„${d.naslov}“ (oko ${broj(d.tokena)} tokena)`).join(', ')}.`
-      : '';
-    nazivRucno = false;
-    predloziNaziv();
-    // Predmet: kao u poslednjem špilu iz ovog PDF-a, ako ga ima.
-    $('predmet').value = sviSpilovi().find(s => izIstogPdf(s, dokument))?.predmet || '';
-    $('pdfRezultat').hidden = false;
+    const opis = {
+      ime: fajl.name.replace(/\.pdf$/i, ''),
+      brojStrana: rez.brojStrana,
+      usteda: Math.max(0, Math.round((1 - rez.tekst.length / Math.max(1, sirovo)) * 100)),
+      upozorenje: rez.prazneStrane.length
+        ? `Strane bez teksta (preskočene): ${skratiSpisak(rez.prazneStrane)}. Ako na njima ima gradiva, PDF nije potpuno OCR-ovan.`
+        : '',
+      izbaceno: rez.izbaceno,
+    };
+    otvoriTekst(rez.tekst, opis);
+    // Sređen tekst ide u gradivo, da sledeći put ne mora PDF.
+    const id = dokument.pdf;
+    sacuvajGradivo(id, rez.tekst, opis)
+      .then(() => { prikaziGradivo(); poruka($('gradivoPoruka'), `„${opis.ime}“ je sačuvano u gradivu.`, 'ok'); })
+      .catch(e => poruka($('gradivoPoruka'), `Gradivo nije sačuvano: ${e.message}`, 'err'));
   } catch (greska) {
     const lozinka = greska?.name === 'PasswordException';
     poruka($('pdfPoruka'), lozinka ? 'PDF je zaštićen lozinkom. Sačuvaj ga bez zaštite pa pokušaj ponovo.' : `PDF ne može da se pročita: ${greska?.message || greska}`, 'err');
@@ -147,6 +144,69 @@ $('pdf').addEventListener('change', async e => {
     napredak.hidden = true;
   }
 });
+
+// Prikazuje sređen tekst (iz PDF-a ili iz gradiva) kao dokument za izbor poglavlja i pravljenje kartica.
+function otvoriTekst(tekst, opis) {
+  dokument = { ime: opis.ime, pdf: otisak(tekst), sveVidljivo: false,
+    poglavlja: poglavlja(tekst).map(p => ({ ...p, otisak: otisak(p.tekst) })) };
+  $('pdfIme').textContent = opis.ime;
+  $('pdfIme').classList.remove('prazno');
+  poruka($('pdfPoruka'), opis.upozorenje || 'Tekst je spreman za slanje.', opis.upozorenje ? 'warn' : 'ok');
+  $('brStrana').textContent = broj(opis.brojStrana);
+  $('ustedeno').textContent = `${opis.usteda}% manje od sirovog teksta`;
+  prikaziPoglavlja();
+  $('izbaceno').hidden = !opis.izbaceno.length;
+  $('izbaceno').textContent = opis.izbaceno.length
+    ? `Izbačeno kao deo bez gradiva (ne šalje se): ${opis.izbaceno.map(d => `„${d.naslov}“ (oko ${broj(d.tokena)} tokena)`).join(', ')}.`
+    : '';
+  nazivRucno = false;
+  predloziNaziv();
+  // Predmet: kao u poslednjem špilu iz ovog PDF-a, ako ga ima.
+  $('predmet').value = sviSpilovi().find(s => izIstogPdf(s, dokument))?.predmet || '';
+  $('pdfRezultat').hidden = false;
+}
+
+// ---------- Gradivo: sačuvani sređeni tekstovi ----------
+
+function prikaziGradivo() {
+  const lista = svoGradivo();
+  $('gradivo').hidden = !lista.length;
+  $('gradivoLista').replaceChildren(...lista.map(g => {
+    const li = document.createElement('li');
+    li.className = 'stavka';
+    li.innerHTML = '<div class="ime"></div><div class="dugmad"></div>';
+    const predmet = sviSpilovi().find(s => s.izvor?.pdf === g.id && s.predmet)?.predmet;
+    const datum = new Date(g.sacuvano).toLocaleDateString('sr-RS');
+    li.querySelector('.ime').append(g.ime, Object.assign(document.createElement('small'), {
+      textContent: `${predmet ? predmet + ', ' : ''}${broj(g.brojStrana)} str., sačuvano ${datum}`,
+    }));
+    const otvori = Object.assign(document.createElement('button'), { type: 'button', className: 'btn plava', textContent: 'Otvori' });
+    otvori.addEventListener('click', async () => {
+      otvori.disabled = true;
+      poruka($('gradivoPoruka'), `Otvaram „${g.ime}“…`);
+      try {
+        otvoriTekst(await procitajGradivo(g.id), g);
+        poruka($('gradivoPoruka'), '');
+        $('pdfRezultat').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (e) { poruka($('gradivoPoruka'), e.message, 'err'); }
+      otvori.disabled = false;
+    });
+    // Brisanje traži drugi klik (prozor za potvrdu ne radi unutar Claude-a). Špilovi ostaju.
+    const obrisi = Object.assign(document.createElement('button'), { type: 'button', className: 'btn crvena', textContent: 'Obriši' });
+    obrisi.addEventListener('click', () => {
+      if (!obrisi.dataset.potvrda) {
+        obrisi.dataset.potvrda = '1';
+        obrisi.textContent = 'Sigurno obriši?';
+        setTimeout(() => { if (obrisi.isConnected) { delete obrisi.dataset.potvrda; obrisi.textContent = 'Obriši'; } }, 4000);
+        return;
+      }
+      obrisiGradivo(g.id).catch(e => poruka($('gradivoPoruka'), e.message, 'err'));
+      prikaziGradivo();
+    });
+    li.querySelector('.dugmad').append(otvori, obrisi);
+    return li;
+  }));
+}
 
 function skratiSpisak(brojevi) {
   const opsezi = [];
@@ -348,6 +408,7 @@ $('otkazi').addEventListener('click', () => kontroler?.abort());
 // Špilovi grupisani po predmetu (abecedno, „Bez predmeta“ na kraju); u grupi najnoviji prvi.
 function prikaziSpilove() {
   if (!spremno) return;
+  prikaziGradivo();   // predmet gradiva dolazi iz njegovih špilova
   $('predmetiLista').replaceChildren(...predmeti().map(p => new Option(p)));
   const spilovi = sviSpilovi();
   const lista = $('spilovi');

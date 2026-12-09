@@ -113,10 +113,10 @@ summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 
 /* Špilovi */
 .spilovi { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.spil { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); }
-.spil .ime { font-weight: 600; overflow-wrap: anywhere; }
-.spil .ime small { display: block; font-weight: 500; color: var(--muted); font-size: 15px; font-variant-numeric: tabular-nums; }
-.spil .dugmad { display: flex; flex-wrap: wrap; gap: 8px; }
+.spil, .stavka { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); }
+.spil .ime, .stavka .ime { font-weight: 600; overflow-wrap: anywhere; }
+.spil .ime small, .stavka .ime small { display: block; font-weight: 500; color: var(--muted); font-size: 15px; font-variant-numeric: tabular-nums; }
+.spil .dugmad, .stavka .dugmad { display: flex; flex-wrap: wrap; gap: 8px; }
 .prazno { color: var(--muted); }
 
 /* Učenje */

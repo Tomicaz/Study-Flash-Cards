@@ -50,7 +50,14 @@
   </section>
 
   <section class="card" data-boja="plava">
-    <h2><span class="step">1</span>PDF (skripta ili knjiga)</h2>
+    <h2><span class="step">1</span>Gradivo (skripta ili knjiga)</h2>
+    <div id="gradivo" hidden>
+      <h3 style="margin-top:0">Sačuvano gradivo</h3>
+      <ul class="spilovi" id="gradivoLista"></ul>
+      <p class="note">Sređen tekst svakog učitanog PDF-a se čuva ovde, na tvom Claude nalogu; niko drugi ga ne vidi.</p>
+      <h3>Ili novi PDF</h3>
+    </div>
+    <div id="gradivoPoruka" class="msg" hidden></div>
     <div class="red">
       <label class="filebtn plava" id="pdfDugme">Izaberi PDF<input type="file" id="pdf" accept="application/pdf,.pdf"></label>
       <span id="pdfIme" class="prazno">Nije izabran fajl.</span>

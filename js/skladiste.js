@@ -4,6 +4,8 @@
 // Špil:     data/users/<id>/<spilId>                 { naziv, predmet, napravljen, izvor }
 // Kartice:  data/users/<id>/<spilId>/kartice/<n>     { kartice: { <idKartice>: { r, pitanje, odgovor, ef, … } } }
 // Predmeti: data/users/<id>/podesavanja              { predmeti: [naziv…] } (svi ikad uneti, i kad špila više nema)
+// Gradivo:  data/users/<id>/gradivo/knjige/<otisak PDF-a>          { ime, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }
+//           data/users/<id>/gradivo/knjige/<otisak PDF-a>/tekst/<n> { tekst }  (sređen tekst PDF-a, po 100.000 znakova)
 // Kartice su u dokumentima po 200 (dokument sme najviše 256 KiB), pa ocena kartice upisuje samo nju.
 //
 // Ova strana je jedini izvor istine dok je otvorena: svaka izmena prvo menja špilove u memoriji, pa se upisuje u bazu,
@@ -14,7 +16,9 @@ const PO_DOKUMENTU = 200;
 let db = null, korisnik = null;
 let spilovi = [];   // [{ id, naziv, predmet, napravljen, izvor, kartice: [{ id, deo, r, pitanje, odgovor, ef, razmak, ponavljanja, sledeci }] }]
 let zapamceniPredmeti = [];
-const PODESAVANJA = 'podesavanja';   // id dokumenta u istoj kolekciji kao špilovi; nije špil
+let gradivo = [];   // [{ id, ime, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }], bez teksta
+const PODESAVANJA = 'podesavanja', GRADIVO = 'gradivo';   // id-ovi u istoj kolekciji kao špilovi; nisu špilovi
+const ZNAKOVA_PO_DOKUMENTU = 100000;   // ćirilica je 2 bajta po znaku, pa dokument ostaje ispod 256 KiB
 
 export class GreskaSkladista extends Error {}
 const NEMA_MESTA = 'Baza aplikacije je puna. Izvezi i obriši špil koji ti ne treba, pa pokušaj ponovo.';
@@ -31,6 +35,8 @@ export async function povezi(claude) {
 
 const spilRef = id => db.collection(`data/users/${korisnik}`).doc(id);
 const podesavanjaRef = () => spilRef(PODESAVANJA);
+const knjigaRef = id => spilRef(GRADIVO).collection('knjige').doc(id);
+const tekstRef = (id, n) => knjigaRef(id).collection('tekst').doc(String(n));
 const deoRef = (id, n) => spilRef(id).collection('kartice').doc(String(n));
 
 // Jedan upis za drugim po dokumentu (baza traži da se upisi u isti dokument ne preklapaju).
@@ -58,7 +64,9 @@ const polja = k => ({ r: k.r, pitanje: k.pitanje, odgovor: k.odgovor, ef: k.ef, 
 export async function ucitaj() {
   const snimak = await db.collection(`data/users/${korisnik}`).get();
   zapamceniPredmeti = snimak.docs.find(d => d.id === PODESAVANJA)?.data().predmeti || [];
-  spilovi = await Promise.all(snimak.docs.filter(d => d.id !== PODESAVANJA).map(async d => {
+  gradivo = (await spilRef(GRADIVO).collection('knjige').get()).docs.map(d => ({ ...d.data(), id: d.id }))
+    .sort((a, b) => b.sacuvano - a.sacuvano);
+  spilovi = await Promise.all(snimak.docs.filter(d => d.id !== PODESAVANJA && d.id !== GRADIVO).map(async d => {
     const delovi = await spilRef(d.id).collection('kartice').get();
     const kartice = delovi.docs.flatMap(deo => Object.entries(deo.data().kartice || {})
       .map(([id, k]) => ({ ...k, id, deo: Number(deo.id) })));
@@ -150,6 +158,43 @@ export function zameniKartice(spil, kartice) {
     poslovi.push(upisi(ref, () => ref.set({ kartice: mapa })));
   }
   return Promise.all(poslovi);
+}
+
+// ---------- Gradivo ----------
+
+export const svoGradivo = () => gradivo;
+
+// Čuva sređen tekst PDF-a (isti PDF, isti otisak: zameni se). Tekst se upisuje pre opisa, pa se u spisku pojavljuje
+// samo celo sačuvano gradivo.
+export async function sacuvajGradivo(id, tekst, opis) {
+  const delova = Math.max(1, Math.ceil(tekst.length / ZNAKOVA_PO_DOKUMENTU));
+  const zapis = { ...opis, sacuvano: Date.now(), delova };
+  await Promise.all(Array.from({ length: delova }, (_, n) => {
+    const ref = tekstRef(id, n);
+    return upisi(ref, () => ref.set({ tekst: tekst.slice(n * ZNAKOVA_PO_DOKUMENTU, (n + 1) * ZNAKOVA_PO_DOKUMENTU) }));
+  }));
+  await upisi(knjigaRef(id), () => knjigaRef(id).set(zapis));
+  gradivo = [{ ...zapis, id }, ...gradivo.filter(g => g.id !== id)];
+}
+
+export async function procitajGradivo(id) {
+  const g = gradivo.find(x => x.id === id);
+  if (!g) throw new GreskaSkladista('Ovo gradivo više ne postoji.');
+  try {
+    const delovi = await Promise.all(Array.from({ length: g.delova }, (_, n) => tekstRef(id, n).get()));
+    if (delovi.some(d => !d.exists)) throw new GreskaSkladista('Tekst ovog gradiva nije ceo. Učitaj PDF ponovo.');
+    return delovi.map(d => d.data().tekst).join('');
+  } catch (e) { throw e instanceof GreskaSkladista ? e : greska(e); }
+}
+
+export function obrisiGradivo(id) {
+  const g = gradivo.find(x => x.id === id);
+  if (!g) return Promise.resolve();
+  gradivo = gradivo.filter(x => x !== g);
+  return Promise.all([
+    upisi(knjigaRef(id), () => knjigaRef(id).delete()),
+    ...Array.from({ length: g.delova }, (_, n) => upisi(tekstRef(id, n), () => tekstRef(id, n).delete())),
+  ]);
 }
 
 export function obrisiSpil(spil) {
