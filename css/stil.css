@@ -135,3 +135,10 @@ summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 .lista-kartica textarea { min-height: 64px; font-size: 16px; }
 @media (max-width: 640px) { .lista-kartica li { grid-template-columns: minmax(0, 1fr); } }
 a.btn { text-decoration: none; }
+h3 { font: 600 17px/1.2 var(--font-body); margin: 16px 0 8px; }
+.poglavlja { list-style: none; margin: 10px 0 0; padding: 4px 10px; max-height: 340px; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); }
+.poglavlja li + li { border-top: 1px solid color-mix(in srgb, var(--line) 50%, transparent); }
+.poglavlja label { display: flex; gap: 10px; align-items: baseline; padding: 8px 0; cursor: pointer; color: var(--ink); font-size: 16px; }
+.poglavlja input { flex: none; width: 18px; height: 18px; align-self: center; }
+.poglavlja span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.poglavlja small { flex: none; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }

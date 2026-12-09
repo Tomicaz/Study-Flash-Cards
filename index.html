@@ -65,6 +65,15 @@
       </ul>
       <p class="note">Svaki deo je jedna poruka Claude-u i troši ograničenje korišćenja tvog naloga, kao poruke u četu. Ako se ograničenje dostigne, napravljene kartice ostaju, a kasnije se nastavlja istim PDF-om.</p>
       <p class="note" id="izbaceno" hidden></p>
+      <div id="izborPoglavlja" hidden>
+        <h3>Poglavlja za kartice</h3>
+        <div class="red">
+          <button type="button" class="btn" id="svaPoglavlja">Sva</button>
+          <button type="button" class="btn" id="nijednoPoglavlje">Nijedno</button>
+          <span class="note" id="izabranoPoglavlja" style="margin:0"></span>
+        </div>
+        <ul class="poglavlja" id="poglavlja"></ul>
+      </div>
       <div class="red" style="margin-top:12px">
         <label class="f">Koliko kartica
           <select id="gustina">

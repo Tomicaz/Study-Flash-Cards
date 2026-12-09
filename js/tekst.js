@@ -196,13 +196,27 @@ export function proveraOcr({ prazneStrane, brojStrana, tekst }) {
   return { ok: true };
 }
 
+// Poglavlja za izbor: tekst podeljen po naslovima („## “); tekst pre prvog naslova je poglavlje bez naslova.
+// Spojena redom ('\n'), sva poglavlja daju isti tekst kao ulaz.
+export function poglavlja(tekst) {
+  const lista = [];
+  for (const red of tekst ? tekst.split('\n') : []) {
+    if (red.startsWith('## ') || !lista.length) lista.push({ naslov: red.startsWith('## ') ? red.slice(3) : '', redovi: [] });
+    lista[lista.length - 1].redovi.push(red);
+  }
+  return lista.map(p => {
+    const t = p.redovi.join('\n');
+    return { naslov: p.naslov, tekst: t, tokena: procenaTokena(t) };
+  });
+}
+
 // Deli tekst na delove od najviše maxTokena (procena), po naslovima kad je moguće, inače po pasusima, a predugačak pasus
 // po rečenicama. Svaki deo zna poslednji naslov pre sebe (kontekst za Claude-a).
 export function podeliNaDelove(tekst, maxTokena = 8000) {
   const delovi = [];
   let trenutni = [], tokena = 0, naslov = '', naslovDela = '';
   const zavrsi = () => {
-    if (trenutni.some(r => !r.startsWith('## '))) delovi.push({ naslov: naslovDela, tekst: trenutni.join('\n') });
+    if (trenutni.some(r => r.trim() && !r.startsWith('## '))) delovi.push({ naslov: naslovDela, tekst: trenutni.join('\n') });
     trenutni = []; tokena = 0; naslovDela = naslov;
   };
   const dodaj = red => {

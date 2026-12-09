@@ -416,3 +416,37 @@ test('odgovor sa tekstom oko JSON-a ili u ``` bloku se ipak čita', async () => 
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
+
+test('izbor poglavlja: šalje se samo izabrano, bez izbora nema pravljenja, nastavak važi za isti izbor', async () => {
+  const { strana, greske, pitanja, kontekst } = await novaStrana((_, i) => i === 2 ? { greska: 'rate_limited' } : odgovor(1), { maxTokena: 60 });
+  await spremiPdf(strana);
+  const naslovi = await strana.locator('#poglavlja span').allTextContents();
+  assert.ok(naslovi.includes('Ćelija i njeni delovi') && naslovi.includes('Fotosinteza'), naslovi.join(' | '));
+  assert.match(await strana.textContent('#izabranoPoglavlja'), new RegExp(`^Izabrano: ${naslovi.length} od ${naslovi.length}$`));
+  const sviTokeni = await strana.textContent('#brTokena');
+
+  await strana.click('#nijednoPoglavlje');
+  assert.equal(await strana.isDisabled('#napravi'), true);
+  assert.equal(await strana.textContent('#brDelova'), '0');
+  await strana.click('#svaPoglavlja');
+  await strana.locator('#poglavlja label', { hasText: 'Ćelija i njeni delovi' }).locator('input').uncheck();
+  assert.notEqual(await strana.textContent('#brTokena'), sviTokeni);
+  assert.doesNotMatch(await strana.inputValue('#ocistenTekst'), /## Ćelija i njeni delovi/);
+  assert.ok(Number(await strana.textContent('#brDelova')) >= 2);
+  await strana.click('#napravi');
+  await strana.waitForSelector('#pravljenjePoruka.err');
+  assert.doesNotMatch(pitanja[0], /Ćelija i njeni delovi/);
+  assert.match(pitanja[0], /## Fotosinteza/);
+
+  // Isti PDF: nastavak se nudi samo za isti izbor poglavlja.
+  await spremiPdf(strana);
+  assert.equal(await strana.isHidden('#nastavi'), true);   // posle čitanja su izabrana sva
+  await strana.locator('#poglavlja label', { hasText: 'Ćelija i njeni delovi' }).locator('input').uncheck();
+  assert.equal(await strana.isHidden('#nastavi'), false);
+  await strana.click('#nastavi');
+  await strana.waitForSelector('#pravljenjePoruka.ok');
+  assert.ok(pitanja.slice(1).every(p => !/Ćelija i njeni delovi/.test(p)));
+  assert.equal(await strana.locator('.spil').count(), 1);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});

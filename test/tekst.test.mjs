@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stranePdf } from './pomoc.mjs';
-import { ocistiDokument, proveraOcr, podeliNaDelove, redoviStrane, procenaTokena, BEZ_GRADIVA } from '../js/tekst.js';
+import { ocistiDokument, proveraOcr, podeliNaDelove, poglavlja, redoviStrane, procenaTokena, BEZ_GRADIVA } from '../js/tekst.js';
 
 test('skripta: uklanja zaglavlja, podnožja, brojeve strana i sadržaj', async () => {
   const r = ocistiDokument(await stranePdf('skripta.pdf'));
@@ -79,4 +79,16 @@ test('procena tokena: ćirilica se računa skuplje od latinice, pa i delovi ćir
   const delovi = podeliNaDelove(['## Прво поглавље', pasus, pasus, pasus].join('\n'), 400);
   assert.ok(delovi.length >= 3);
   for (const d of delovi) assert.ok(procenaTokena(d.tekst) <= 401, `deo od ${procenaTokena(d.tekst)} tokena`);
+});
+
+test('poglavlja: po naslovima, uvod bez naslova posebno, spojena daju isti tekst', () => {
+  const tekst = ['Uvodni pasus.', '## Prvo', 'Pasus jedan.', 'Pasus dva.', '## Drugo', 'Pasus tri.'].join('\n');
+  const p = poglavlja(tekst);
+  assert.deepEqual(p.map(x => x.naslov), ['', 'Prvo', 'Drugo']);
+  assert.equal(p[1].tekst, '## Prvo\nPasus jedan.\nPasus dva.');
+  assert.equal(p.map(x => x.tekst).join('\n'), tekst);
+  assert.ok(p.every(x => x.tokena > 0));
+  assert.deepEqual(poglavlja(''), []);
+  assert.deepEqual(podeliNaDelove(''), []);   // ništa izabrano: nema delova
+  assert.deepEqual(poglavlja('## Samo naslov\nTekst.').map(x => x.naslov), ['Samo naslov']);
 });
