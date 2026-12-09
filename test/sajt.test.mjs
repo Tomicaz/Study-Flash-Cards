@@ -992,21 +992,21 @@ test('skripta za ispit: beleške iz gradiva, celi odgovori, nastavak posle preki
   await strana.fill('#skupPitanja', 'Šta je ćelija?\nKoji su delovi ćelije?\nŠta je fotosinteza?');
   await strana.click('#skupSacuvaj');
   await strana.waitForSelector('#pitanjaPoruka.ok');
-  assert.equal(await strana.inputValue('#skriptaNaziv'), 'Biologija: Jun');
+  assert.equal(await strana.inputValue('#skriptaNaziv'), 'Skripta - Biologija');
   assert.equal(await strana.isChecked('#skriptaGradivo input'), true);   // jedino gradivo je izabrano
 
   // Prvi odgovor prolazi, drugi naleti na ograničenje: urađeno ostaje, „Nastavi“ ne šalje gradivo ponovo.
   const pre = pitanja.length;
   await strana.click('#napraviSkriptu');
   await strana.waitForSelector('#skriptaPoruka.err');
-  assert.match(await strana.textContent('#skriptaPoruka'), /^Dostignuto je ograničenje korišćenja Claude-a na tvom nalogu\. Skripta „Biologija: Jun“: odgovoreno 1 od 3\..*kasnije klikni „Nastavi“/);
+  assert.match(await strana.textContent('#skriptaPoruka'), /^Dostignuto je ograničenje korišćenja Claude-a na tvom nalogu\. Skripta „Skripta - Biologija“: odgovoreno 1 od 3\..*kasnije klikni „Nastavi“/);
   const beleskePitanja = pitanja.slice(pre).filter(p => /Pripremaš skriptu/.test(p));
   assert.equal(beleskePitanja.length, 1);
   assert.match(beleskePitanja[0], /<ispitna_pitanja>\n1\. Šta je ćelija\?\n2\. Koji su delovi ćelije\?\n3\. Šta je fotosinteza\?\n<\/ispitna_pitanja>/);
   assert.match(beleskePitanja[0], /<tekst>\n## /);
   await strana.click('#skripteLista button:has-text("Nastavi")');
   await strana.waitForSelector('#skriptaPoruka.warn');
-  assert.equal(await strana.textContent('#skriptaPoruka'), 'Gotovo. Skripta „Biologija: Jun“: odgovoreno 3 od 3. Za pitanje 3 gradivo nema odgovor, pa je ceo odgovor iz Claude-ovog znanja (označeno). Dopuna iz Claude-ovog znanja: pitanje 1 (označeno). Claude je predložio 1 sliku: dodaješ ih dugmetom „Slike“, nije obavezno. PDF se pravi dugmetom „PDF“.');
+  assert.equal(await strana.textContent('#skriptaPoruka'), 'Gotovo. Skripta „Skripta - Biologija“: odgovoreno 3 od 3. Za pitanje 3 gradivo nema odgovor, pa je ceo odgovor iz Claude-ovog znanja (označeno). Dopuna iz Claude-ovog znanja: pitanje 1 (označeno). Claude je predložio 1 sliku: dodaješ ih dugmetom „Slike“, nije obavezno. PDF se pravi dugmetom „PDF“.');
   const posle = pitanja.slice(pre);
   assert.equal(posle.filter(p => /Pripremaš skriptu/.test(p)).length, 1);   // beleške samo jednom
   const odgovori = posle.filter(p => /Pišeš skriptu/.test(p));
@@ -1014,7 +1014,7 @@ test('skripta za ispit: beleške iz gradiva, celi odgovori, nastavak posle preki
   assert.match(odgovori[0], /<beleske_iz_gradiva>\nĆelija je osnovna jedinica građe živih bića\.\n<\/beleske_iz_gradiva>/);
   assert.doesNotMatch(odgovori[3], /<beleske_iz_gradiva>/);
   assert.match(odgovori[3], /gradivo \(udžbenik ili skripta\) ne govori o ovom pitanju/);
-  assert.match(await strana.textContent('#skripteLista'), /Biologija: Jun\s*Biologija, odgovoreno 3 od 3, slike 0 od 1/);
+  assert.match(await strana.textContent('#skripteLista'), /Skripta - Biologija\s*Biologija, odgovoreno 3 od 3, slike 0 od 1/);
 
   // Slika: predlog sa vezom za pretragu, dodavanje, prikaz.
   await strana.click('#skripteLista button:has-text("Slike")');
@@ -1059,8 +1059,8 @@ test('skripta za ispit: beleške iz gradiva, celi odgovori, nastavak posle preki
   // PDF: naslovna, sadržaj, okviri, slika.
   await strana.click('#skripteLista button:has-text("PDF")');
   await strana.waitForFunction(() => window.__preuzeto.some(f => f.filename.endsWith('.pdf')));
-  const pdf = await tekstPdf(strana, 'Biologija - Jun - skripta za ispit.pdf');
-  assert.match(pdf.tekst, /SKRIPTA ZA ISPIT Biologija: Jun Biologija/);
+  const pdf = await tekstPdf(strana, 'Skripta - Biologija.pdf');
+  assert.match(pdf.tekst, /SKRIPTA ZA ISPIT Skripta - Biologija Biologija/);
   assert.match(pdf.tekst, /ODGOVORENO 3 od 3/);
   assert.match(pdf.tekst, /Sadržaj 1\. Šta je ćelija\?[ .]*3 2\. Koji su delovi ćelije\?[ .]*\d 3\. Šta je fotosinteza\?/);
   assert.match(pdf.tekst, /1 Šta je ćelija\? UKRATKO Ćelija je osnova života\. Robert Huk \(1635–1703\) Iz gradiva: ćelija je osnovna jedinica\. Delovi Jedro ?: sadrži DNK\./);
@@ -1090,7 +1090,7 @@ test('skripta za ispit: beleške iz gradiva, celi odgovori, nastavak posle preki
   await drugi.strana.setInputFiles('#kopijaUvoz', { name: filename, mimeType: 'application/json', buffer: Buffer.from(tekst) });
   await drugi.strana.waitForSelector('#spiloviPoruka.ok');
   assert.match(await drugi.strana.textContent('#spiloviPoruka'), /skripti: 1\.$/);
-  assert.match(await drugi.strana.textContent('#skripteLista'), /Biologija: Jun\s*Biologija, odgovoreno 3 od 3, slike 1 od 2, sa interneta 2/);
+  assert.match(await drugi.strana.textContent('#skripteLista'), /Skripta - Biologija\s*Biologija, odgovoreno 3 od 3, slike 1 od 2, sa interneta 2/);
   assert.deepEqual(drugi.greske, []);
   await drugi.kontekst.close();
 
@@ -1100,7 +1100,29 @@ test('skripta za ispit: beleške iz gradiva, celi odgovori, nastavak posle preki
   assert.deepEqual(await g.strana.locator('#skripteLista button').allTextContents(), ['PDF']);
   await g.strana.click('#skripteLista button:has-text("PDF")');
   await g.strana.waitForFunction(() => window.__preuzeto.some(f => f.filename.endsWith('.pdf')));
-  assert.equal((await tekstPdf(g.strana, 'Biologija - Jun - skripta za ispit.pdf')).slika, true);
+  assert.equal((await tekstPdf(g.strana, 'Skripta - Biologija.pdf')).slika, true);
   assert.deepEqual(g.greske, []);
   await g.kontekst.close();
+});
+
+test('naziv skripte: „Skripta - predmet knjige“ od koje su pravljene kartice, inače predmet pitanja; ručni naziv ostaje', async () => {
+  const { strana, greske, kontekst } = await novaStrana(uspeh(2));
+  await spremiPdf(strana);
+  await strana.fill('#predmet', 'Ćelijska biologija');
+  await strana.click('#napravi');
+  await strana.waitForSelector('#pravljenjePoruka.ok');
+  await strana.click('#pitanjaRucno');
+  await strana.fill('#skupNaziv', 'Jun');
+  await strana.fill('#skupPredmet', 'Biologija');
+  await strana.fill('#skupPitanja', 'Šta je ćelija?');
+  await strana.click('#skupSacuvaj');
+  await strana.waitForSelector('#pitanjaPoruka.ok');
+  assert.equal(await strana.inputValue('#skriptaNaziv'), 'Skripta - Ćelijska biologija');
+  await strana.uncheck('#skriptaGradivo input');
+  assert.equal(await strana.inputValue('#skriptaNaziv'), 'Skripta - Biologija');
+  await strana.fill('#skriptaNaziv', 'Moja skripta');
+  await strana.check('#skriptaGradivo input');
+  assert.equal(await strana.inputValue('#skriptaNaziv'), 'Moja skripta');
+  assert.deepEqual(greske, []);
+  await kontekst.close();
 });
