@@ -11,6 +11,9 @@ tokenu.
    spajaju se reči rastavljene crticom i pasusi preko granice strane, ligature postaju obična slova, a naslovi dobijaju
    „## “. Delovi bez gradiva (literatura, indeks, registar, sadržaj, spisak slika, o autoru…) se izbacuju i prijavljuju.
    PDF bez tekstualnog sloja (sken bez OCR-a) se odbija, uz spisak praznih strana.
+   Sređen tekst se čuva u **gradivu** (privatno, na Claude nalogu korisnika), pa se sledeći put bira sa spiska, bez PDF-a.
+   Namerno nije na GitHub-u: aplikacija u Claude-u ne može da piše na GitHub, a ovaj repozitorijum je javan (knjige bi
+   bile dostupne svima).
 3. Bira se koja poglavlja (naslovi „## “) idu u kartice. Poglavlja istog PDF-a koja su već u nekom špilu se ne nude
    (mogu da se prikažu), a kad se špil obriše, opet se nude. Broj delova, tokeni, tekst za slanje i predlog naziva
    špila prate izbor. Uz špil se unosi predmet; uneti predmeti se pamte i nude sledeći put.
@@ -44,6 +47,8 @@ Otvorena bilo gde drugde (npr. `tomicaz.github.io/Study-Flash-Cards/`), strana s
 data/users/<id>/<spilId>                  { naziv, predmet, napravljen, izvor | null }
                                           izvor: { pdf, poglavlja: [otisak…], otisak, delova, gotovo, gustina }
 data/users/<id>/podesavanja               { predmeti: [naziv…] }
+data/users/<id>/gradivo/knjige/<pdf>      { ime, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }
+data/users/<id>/gradivo/knjige/<pdf>/tekst/<n>   { tekst }   (sređen tekst, po 100.000 znakova)
 data/users/<id>/<spilId>/kartice/<n>      { kartice: { <idKartice>: { r, pitanje, odgovor, ef, razmak, ponavljanja, sledeci } } }
 ```
 

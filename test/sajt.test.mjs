@@ -72,13 +72,17 @@ const LAZNI_CLAUDE = `(() => {
 
 // claude(prompt, n) → { odgovor } | { greska }, može i da čeka. opcije.maxTokena: manji delovi teksta (više poziva iz
 // iste male skripte); opcije.pre: kod pre učitavanja strane; opcije.bezClaudea: strana otvorena van Claude-a.
-async function novaStrana(claude = uspeh(3), { maxTokena, pre, bezClaudea } = {}) {
+async function novaStrana(claude = uspeh(3), { maxTokena, pre, bezClaudea, znakovaPoDokumentu } = {}) {
   const kontekst = await browser.newContext();
   const strana = await kontekst.newPage();
   const pitanja = [], opcije = [];
   await strana.exposeFunction('__pitajClaude', async (prompt, o) => { pitanja.push(prompt); opcije.push(o); return claude(prompt, pitanja.length); });
   if (!bezClaudea) await strana.addInitScript(LAZNI_CLAUDE);
   if (pre) await strana.addInitScript(pre);
+  if (znakovaPoDokumentu) await strana.route('**/js/skladiste.js', async route => {
+    const odgovor = await route.fetch();
+    route.fulfill({ response: odgovor, body: (await odgovor.text()).replace(/ZNAKOVA_PO_DOKUMENTU = \d+/, `ZNAKOVA_PO_DOKUMENTU = ${znakovaPoDokumentu}`) });
+  });
   if (maxTokena) await strana.route('**/js/app.js', async route => {
     const odgovor = await route.fetch();
     route.fulfill({ response: odgovor, body: (await odgovor.text()).replace(/MAX_TOKENA_PO_DELU = \d+/, `MAX_TOKENA_PO_DELU = ${maxTokena}`) });
@@ -104,6 +108,8 @@ const spremiPdf = async (strana, pdf = 'skripta.pdf') => {
   await strana.waitForSelector('#pdfRezultat:not([hidden]), #pdfPoruka.err');
 };
 const baza = strana => strana.evaluate(() => JSON.parse(localStorage.getItem('__baza')) || {});
+// Dokumenti špilova i podešavanja, bez sačuvanog gradiva (ono se čuva pri svakom učitavanju PDF-a).
+const bazaSpilova = async strana => Object.keys(await baza(strana)).filter(p => !p.includes('/gradivo/'));
 const STARI_CSV = { name: 'stari.csv', mimeType: 'text/csv', buffer: Buffer.from('P?;O\n') };
 
 test('PDF → kartice → učenje → izvoz → ponovo otvoreno', async () => {
@@ -201,7 +207,7 @@ test('Claude nije dozvoljen: poruka, bez praznog špila', async () => {
   assert.match(await strana.textContent('#pravljenjePoruka'), /Nije napravljena nijedna kartica\.$/);
   assert.match(await strana.textContent('#spilovi'), /Još nema špilova/);
   await strana.waitForTimeout(100);
-  assert.deepEqual(Object.keys(await baza(strana)), []);
+  assert.deepEqual(await bazaSpilova(strana), []);
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
@@ -214,7 +220,7 @@ test('Claude odbije sve delove: poruka, bez praznog špila', async () => {
   assert.match(await strana.textContent('#pravljenjePoruka'), /^Gotovo\. Nije napravljena nijedna kartica\. Preskočeno: deo 1: /);
   assert.match(await strana.textContent('#spilovi'), /Još nema špilova/);
   await strana.waitForTimeout(100);
-  assert.deepEqual(Object.keys(await baza(strana)), []);
+  assert.deepEqual(await bazaSpilova(strana), []);
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
@@ -271,7 +277,7 @@ test('uvoz CSV-a, izmena kartice i brisanje drugim klikom', async () => {
   assert.match(await strana.textContent('#spilovi'), /Još nema špilova/);
   assert.equal(await strana.isHidden('#izmena'), true);
   await strana.waitForTimeout(100);
-  assert.deepEqual(Object.keys(await baza(strana)), []);
+  assert.deepEqual(await bazaSpilova(strana), []);
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
@@ -347,7 +353,7 @@ test('špil obrisan dok se pravi: pravljenje staje i špil se ne vraća', async 
   assert.match(await strana.textContent('#pravljenjePoruka'), /je obrisan, pa je pravljenje prekinuto/);
   assert.equal(pitanja.length, 2);
   await strana.waitForTimeout(100);
-  assert.deepEqual(Object.keys(await baza(strana)), []);
+  assert.deepEqual(await bazaSpilova(strana), []);
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
@@ -520,6 +526,52 @@ test('predmeti: unos, predlog sledeći put, grupisanje, izmena; zapamćen i kad 
   await strana.waitForSelector('#veza', { state: 'hidden' });
   assert.deepEqual(await spisak(), ['# Engleski', 'reci']);
   assert.deepEqual(await strana.locator('#predmetiLista option').evaluateAll(o => o.map(x => x.value)), ['Biologija', 'Engleski']);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('gradivo: sređen tekst se čuva pri učitavanju PDF-a i otvara sa spiska, bez PDF-a', async () => {
+  const { strana, greske, pitanja, kontekst } = await novaStrana(uspeh(1), { znakovaPoDokumentu: 100 });
+  assert.equal(await strana.isHidden('#gradivo'), true);
+  await spremiPdf(strana);
+  await strana.waitForSelector('#gradivoPoruka.ok');
+  assert.equal(await strana.textContent('#gradivoPoruka'), '„skripta“ je sačuvano u gradivu.');
+  const tekstIzPdf = await strana.inputValue('#ocistenTekst');
+  const strana1 = await strana.textContent('#brStrana');
+  await spremiPdf(strana);   // isti PDF drugi put: i dalje jedna stavka
+  await strana.waitForSelector('#gradivoPoruka.ok');
+  assert.equal(await strana.locator('#gradivoLista > li').count(), 1);
+  const b = await baza(strana);
+  assert.ok(Object.keys(b).filter(p => /\/gradivo\/knjige\/[^/]+\/tekst\//.test(p)).length > 3);   // tekst u više dokumenata
+
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.equal(await strana.isHidden('#pdfRezultat'), true);
+  assert.match(await strana.textContent('#gradivoLista'), /skripta.*7 str\., sačuvano/);
+  await strana.click('#gradivoLista button:has-text("Otvori")');
+  await strana.waitForSelector('#pdfRezultat:not([hidden])');
+  assert.equal(await strana.inputValue('#ocistenTekst'), tekstIzPdf);
+  assert.equal(await strana.textContent('#brStrana'), strana1);
+  assert.equal(await strana.textContent('#pdfIme'), 'skripta');
+  assert.match(await strana.textContent('#izbaceno'), /Literatura/);
+  await strana.fill('#predmet', 'Biologija');
+  await strana.click('#napravi');
+  await strana.waitForSelector('#pravljenjePoruka.ok');
+  assert.match(pitanja[0], /## Fotosinteza/);
+  assert.match(await strana.textContent('#gradivoLista'), /Biologija, 7 str\./);
+
+  // Gradivo otvoreno sa spiska je isti PDF: iskorišćena poglavlja se ne nude.
+  await strana.click('#gradivoLista button:has-text("Otvori")');
+  await strana.waitForSelector('#skrivenaPoglavlja:not([hidden])');
+  assert.equal(await strana.textContent('#skrivenaPoglavljaTekst'), 'Sva poglavlja ovog PDF-a su već u špilovima.');
+
+  // Brisanje gradiva (drugim klikom) ne dira špilove.
+  await strana.click('#gradivoLista button:has-text("Obriši")');
+  await strana.click('#gradivoLista button:has-text("Sigurno obriši?")');
+  assert.equal(await strana.isHidden('#gradivo'), true);
+  await strana.waitForTimeout(100);
+  assert.deepEqual(Object.keys(await baza(strana)).filter(p => p.includes('/gradivo/')), []);
+  assert.equal(await strana.locator('.spil:has-text("skripta")').count(), 1);
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
