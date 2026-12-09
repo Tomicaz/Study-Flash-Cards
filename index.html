@@ -54,7 +54,7 @@
     <div id="gradivo" hidden>
       <h3 style="margin-top:0">Sačuvano gradivo</h3>
       <ul class="spilovi" id="gradivoLista"></ul>
-      <p class="note">Sređen tekst svakog učitanog PDF-a se čuva ovde, na tvom Claude nalogu; niko drugi ga ne vidi.</p>
+      <p class="note">Sređen tekst svakog učitanog PDF-a se čuva ovde, <span id="gdeGradivo">na tvom Claude nalogu</span>; niko drugi ga ne vidi.</p>
       <h3>Ili novi PDF</h3>
     </div>
     <div id="gradivoPoruka" class="msg" hidden></div>
@@ -152,11 +152,19 @@
 
   <section class="card" data-boja="zelena">
     <h2><span class="step">3</span>Špilovi</h2>
+    <div id="gostNapomena" class="msg warn" style="margin-bottom:14px" hidden>Koristiš aplikaciju kao gost: špilovi, napredak, gradivo i ispitna pitanja se čuvaju samo u ovom browseru, na ovom uređaju, i ne zauzimaju ničiji Claude nalog. Browser ume da ih obriše (naročito na iPhone-u), zato povremeno sačuvaj rezervnu kopiju; ona služi i za prenos na drugi uređaj.</div>
     <ul class="spilovi" id="spilovi"></ul>
     <div class="red" style="margin-top:12px">
       <label class="filebtn">Uvezi CSV<input type="file" id="uvozCsv" accept=".csv,.tsv,.txt,text/csv"></label>
+      <button type="button" class="btn" id="kopijaIzvoz">Rezervna kopija</button>
+      <label class="filebtn">Vrati iz kopije<input type="file" id="kopijaUvoz" accept=".json,application/json"></label>
     </div>
-    <p class="note">Kartice i napredak se čuvaju na tvom Claude nalogu, pa su isti na svakom uređaju; ne vidi ih niko drugi. Izvoz u CSV (pitanje;odgovor) služi za rezervnu kopiju i za prenos u Anki ili Quizlet.</p>
+    <details id="kopijaNalepi">
+      <summary>Vrati iz kopije nalepljenog teksta</summary>
+      <textarea id="kopijaTekst" rows="4" spellcheck="false" placeholder="Nalepi ovde tekst rezervne kopije"></textarea>
+      <div class="red" style="margin-top:8px"><button type="button" class="btn" id="kopijaVrati">Vrati</button></div>
+    </details>
+    <p class="note" id="cuvanjeNapomena">Kartice i napredak se čuvaju na tvom Claude nalogu, pa su isti na svakom uređaju; ne vidi ih niko drugi. Izvoz u CSV (pitanje;odgovor) služi za prenos u Anki ili Quizlet, a rezervna kopija čuva sve: špilove sa napretkom, gradivo i ispitna pitanja.</p>
     <div id="spiloviPoruka" class="msg" hidden></div>
   </section>
 

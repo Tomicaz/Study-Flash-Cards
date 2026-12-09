@@ -5,7 +5,7 @@ import { ocistiDokument, proveraOcr, podeliNaDelove, poglavlja } from './tekst.j
 import { MODELI, model, karticeZaDeo, izvuciPitanja, GreskaClaude } from './claude.js';
 import { procitajFajlove } from './fajlovi.js';
 import { novaKartica, oceni, redZaUcenje, opisRazmaka, OCENE } from './ucenje.js';
-import { povezi, ucitaj, sviSpilovi, nadji, predmeti, napraviSpil, izmeniPredmet, izmeniIzvor, sviSkupovi, nadjiSkup, sacuvajSkup, obrisiSkup, svoGradivo, sacuvajGradivo, procitajGradivo, obrisiGradivo, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv } from './skladiste.js';
+import { povezi, ucitaj, sviSpilovi, nadji, predmeti, napraviSpil, izmeniPredmet, izmeniIzvor, rezervnaKopija, vratiKopiju, sviSkupovi, nadjiSkup, sacuvajSkup, obrisiSkup, svoGradivo, sacuvajGradivo, procitajGradivo, obrisiGradivo, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv } from './skladiste.js';
 
 const $ = id => document.getElementById(id);
 const MAX_TOKENA_PO_DELU = 8000;   // jedan deo = jedan zahtev Claude-u; manji delovi = ujednačenije kartice
@@ -31,7 +31,7 @@ function otisak(tekst) {
 
 // ---------- Veza sa Claude-om ----------
 
-let sample = null, downloads = null, spremno = false, limitiSlika = null;   // limitiSlika: { maxCount, … } ili null
+let sample = null, downloads = null, spremno = false, limitiSlika = null, gost = false;   // gost: čuva u browseru   // limitiSlika: { maxCount, … } ili null
 
 async function pokreni() {
   const claude = window.claude;
@@ -40,10 +40,11 @@ async function pokreni() {
     const [s, d, baza] = await Promise.all([claude.use('sample'), claude.use('downloads'), povezi(claude)]);
     sample = s; downloads = d;
     if (!baza) {
-      poruka($('vezaPoruka'), 'Za čuvanje špilova prijavi se na claude.ai i otvori aplikaciju tamo.', 'err');
+      poruka($('vezaPoruka'), 'Ovaj browser ne dozvoljava čuvanje podataka, pa aplikacija ne može da radi. Otvori je na claude.ai u drugom browseru.', 'err');
       sakrijOstalo();
       return;
     }
+    gost = baza === 'browser';
     await ucitaj();
   } catch (e) {
     poruka($('vezaPoruka'), `Špilovi ne mogu da se učitaju (${e?.code || e?.message || e}). Osveži stranu.`, 'err');
@@ -56,6 +57,11 @@ async function pokreni() {
   prikaziGradivo();
   prikaziSkupove();
   $('preuzmiTekst').hidden = !downloads;
+  $('gostNapomena').hidden = !gost;
+  if (gost) {
+    $('gdeGradivo').textContent = 'samo u ovom browseru';
+    $('cuvanjeNapomena').textContent = 'Kartice i napredak se čuvaju samo u ovom browseru; ne vidi ih niko drugi. Izvoz u CSV (pitanje;odgovor) služi za prenos u Anki ili Quizlet, a rezervna kopija čuva sve: špilove sa napretkom, gradivo i ispitna pitanja.';
+  }
   if (!sample) poruka($('pdfPoruka'), 'Claude nije dostupan u ovom prikazu, pa se kartice ne mogu praviti. Učenje i uvoz CSV-a rade.', 'warn');
   prikaziSpilove();
   osveziDugme();
@@ -622,7 +628,44 @@ $('uvozCsv').addEventListener('change', async e => {
   } catch (greska) { poruka($('spiloviPoruka'), greska.message, 'err'); }
 });
 
-// Fajl za korisnika (CSV, tekst) kroz Claude-ovo preuzimanje; korisnik ga potvrđuje.
+// Rezervna kopija: sve korisnikovo u jednom JSON fajlu, i vraćanje (samo ono čega ovde nema).
+// Gde preuzimanje fajlova nije dozvoljeno (npr. gost samo za gledanje), kopija ide u clipboard, pa se nalepi u belešku.
+$('kopijaIzvoz').addEventListener('click', async () => {
+  try {
+    const tekst = JSON.stringify(await rezervnaKopija());
+    if (downloads) {
+      const datum = new Date().toLocaleDateString('sv');   // GGGG-MM-DD
+      await preuzmi(`Fles kartice kopija ${datum}.json`, tekst, 'application/json', $('spiloviPoruka'));
+    } else {
+      await navigator.clipboard.writeText(tekst);
+      poruka($('spiloviPoruka'), 'Rezervna kopija je kopirana. Nalepi je u belešku ili fajl i sačuvaj; vraća se pod „Vrati iz kopije nalepljenog teksta“.', 'ok');
+    }
+  } catch (e) { poruka($('spiloviPoruka'), `Kopija nije napravljena: ${e.message || e}`, 'err'); }
+});
+
+$('kopijaUvoz').addEventListener('change', async e => {
+  const fajl = e.target.files[0];
+  e.target.value = '';
+  if (fajl && spremno) vratiIzTeksta(await fajl.text());
+});
+$('kopijaVrati').addEventListener('click', () => { if (spremno && $('kopijaTekst').value.trim()) vratiIzTeksta($('kopijaTekst').value); });
+
+async function vratiIzTeksta(tekst) {
+  poruka($('spiloviPoruka'), 'Vraćam iz kopije…');
+  try {
+    let kopija;
+    try { kopija = JSON.parse(tekst); } catch { throw new Error('Ovo nije rezervna kopija ove aplikacije.'); }
+    const n = await vratiKopiju(kopija);
+    $('kopijaTekst').value = '';
+    prikaziSpilove();
+    prikaziSkupove();
+    if (dokument && !kontroler) prikaziPoglavlja();
+    const delovi = [n.spilova && `špilova: ${broj(n.spilova)}`, n.gradiva && `gradiva: ${broj(n.gradiva)}`, n.skupova && `skupova pitanja: ${broj(n.skupova)}`].filter(Boolean);
+    poruka($('spiloviPoruka'), delovi.length ? `Vraćeno iz kopije: ${delovi.join(', ')}.` : 'Sve iz kopije već postoji ovde; ništa nije dodato.', 'ok');
+  } catch (greska) { poruka($('spiloviPoruka'), greska.message, 'err'); }
+}
+
+// Fajl za korisnika (CSV, tekst, kopija) kroz Claude-ovo preuzimanje; korisnik ga potvrđuje.
 async function preuzmi(ime, sadrzaj, tip, el) {
   if (!downloads) return;
   try {
