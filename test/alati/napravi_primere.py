@@ -1,7 +1,7 @@
 # Pravi PDF-ove za testove (test/primeri/). Pokreće se ručno samo kad treba promeniti primere:
 #   pip install reportlab && python3 test/alati/napravi_primere.py
-# skripta.pdf: 6 strana sa zaglavljem, podnožjem i brojem strane, sadržajem sa tačkicama, naslovima, rečima rastavljenim
-#              crticom i pasusom koji prelazi na sledeću stranu.
+# skripta.pdf: 7 strana sa zaglavljem, podnožjem i brojem strane, sadržajem sa tačkicama, naslovima, rečima rastavljenim
+#              crticom i pasusom koji prelazi na sledeću stranu, i literaturom na kraju.
 # sken.pdf:    3 strane koje su samo slika (kao sken bez OCR-a).
 from pathlib import Path
 from reportlab.lib.pagesizes import A4
@@ -29,6 +29,9 @@ STRANE = [
      ('t', 'Fotosinteza je proces u kom biljke pomoću svetlosne energije od ugljen-dioksida i vode prave glukozu i kiseonik.')],
     [('t', 'Odvija se u hloroplastima, koji sadrže zeleni pigment hlorofil. Opšta jednačina je 6CO2 + 6H2O → C6H12O6 + 6O2.')],
     [('t', 'Svetla faza se odvija u tilakoidima, a tamna faza (Kalvinov ciklus) u stromi hloroplasta.')],
+    [('n', 'Literatura'),
+     ('t', 'Petrović, M. (2019). Biologija ćelije. Beograd: Zavod za udžbenike.'),
+     ('t', 'Campbell, N. A. (2020). Biology. 12th ed. Pearson.')],
 ]
 
 c = canvas.Canvas(str(PRIMERI / 'skripta.pdf'), pagesize=A4)

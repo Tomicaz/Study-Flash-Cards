@@ -119,3 +119,5 @@ summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 .lista-kartica li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: start; }
 .lista-kartica textarea { min-height: 64px; font-size: 16px; }
 @media (max-width: 640px) { .lista-kartica li { grid-template-columns: minmax(0, 1fr); } }
+.cekanje { margin-bottom: 10px; }
+.cekanje .spil { background: var(--info-bg); }
