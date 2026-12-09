@@ -1,14 +1,6 @@
-// Pravljenje kartica preko Claude API-ja, direktno iz browsera, ključem korisnika.
-// Ključ ide samo ka api.anthropic.com; sajt nema svoj server.
-import { Anthropic } from '../lib/anthropic.min.js';
-
-// Cene u dolarima za milion tokena (ulaz, izlaz), sa platform.claude.com, decembar 2026.
-export const MODELI = [
-  { id: 'claude-opus-5-5', naziv: 'Claude Opus 5.5: najbolje kartice', ulaz: 4, izlaz: 20, rezerva: true },
-  { id: 'claude-sonnet-5-5', naziv: 'Claude Sonnet 5.5: upola jeftiniji', ulaz: 2, izlaz: 10, rezerva: true },
-  { id: 'claude-haiku-5-5', naziv: 'Claude Haiku 5.5: najjeftiniji, slabije kartice', ulaz: 0.1, izlaz: 0.5, rezerva: false },
-];
-export const model = id => MODELI.find(m => m.id === id) || MODELI[0];
+// Pravljenje kartica preko Claude-a, na nalogu onoga ko koristi aplikaciju (Claude Pro, Max, Team…): aplikacija radi
+// kao artifakt na claude.ai i pita Claude-a kroz mogućnost „sample“. Nema API ključa ni plaćanja po tokenu; troši se
+// ograničenje korišćenja tog naloga, kao poruke u četu.
 
 export const GUSTINE = {
   malo: 'Napravi samo kartice za najvažnije pojmove i zaključke: otprilike jednu karticu na 400 reči teksta.',
@@ -16,7 +8,7 @@ export const GUSTINE = {
   mnogo: 'Napravi detaljne kartice koje pokrivaju gotovo sve što bi moglo da bude na ispitu: otprilike jednu karticu na 100 reči teksta.',
 };
 
-const SISTEM = `Praviš fleš kartice za učenje iz dela udžbenika ili skripte koji ti korisnik pošalje.
+const UPUTSTVO = `Praviš fleš kartice za učenje iz dela udžbenika ili skripte koji ti korisnik pošalje.
 Tekst je dobijen iz PDF-a: naslovi počinju sa „## “, a svaki red je jedan pasus. Moguće su sitne greške OCR-a; ispravi ih u karticama.
 
 Pravila za kartice:
@@ -28,110 +20,55 @@ Pravila za kartice:
 - Preskoči sadržaj, predgovor, spiskove literature, zahvalnice i ostale delove bez gradiva. Ako u delu nema gradiva, vrati prazan spisak.
 - Formule piši običnim tekstom (npr. E = m·c², a² + b² = c²).`;
 
-const SEMA = {
-  type: 'object',
-  properties: {
-    kartice: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: { pitanje: { type: 'string' }, odgovor: { type: 'string' } },
-        required: ['pitanje', 'odgovor'],
-        additionalProperties: false,
-      },
-    },
-  },
-  required: ['kartice'],
-  additionalProperties: false,
-};
-
 export class GreskaClaude extends Error {
-  constructor(poruka, { kraj = false } = {}) { super(poruka); this.kraj = kraj; }   // kraj: nema smisla nastaviti sa ostalim delovima
+  constructor(poruka, { kraj = false } = {}) { super(poruka); this.kraj = kraj; }   // kraj: ne nastavlja se sa ostalim delovima
 }
 
-export function klijent(kljuc) {
-  return new Anthropic({ apiKey: kljuc, dangerouslyAllowBrowser: true, maxRetries: 3 });
-}
+const FORMAT = `Odgovori samo JSON objektom, bez drugog teksta, ovog oblika:
+{"kartice": [{"pitanje": "…", "odgovor": "…"}]}`;
 
-function zahtevZaDeo(m, { gustina, deo, izvor }) {
-  const sadrzaj = `Izvor: ${izvor}${deo.naslov ? `\nPoglavlje: ${deo.naslov}` : ''}\n${GUSTINE[gustina] || GUSTINE.srednje}\n\n<tekst>\n${deo.tekst}\n</tekst>`;
-  return {
-    model: m.id,
-    max_tokens: 32000,
-    system: SISTEM,
-    messages: [{ role: 'user', content: sadrzaj }],
-    // Razmišljanje se plaća kao izlaz (5× skuplje od ulaza). Za kartice iz gotovog teksta dovoljno je „low“.
-    output_config: { effort: 'low', format: { type: 'json_schema', schema: SEMA } },
-  };
-}
+export const prompt = ({ gustina, deo, izvor }) => `${UPUTSTVO}
 
-// Potrošnja jednog zahteva kao spisak pokušaja { model, ulaz, izlaz }. Kad bezbednosni filter odbije deo i API ga ponovi
-// rezervnim modelom, svaki pokušaj je posebno u usage.iterations i plaća se po ceni modela koji ga je izvršio.
-function potrosnjaPoruke(poruka) {
-  const u = poruka.usage || {};
-  const pokusaji = Array.isArray(u.iterations) && u.iterations.length ? u.iterations : [{ ...u, model: poruka.model }];
-  return pokusaji.map(p => ({ model: p.model || poruka.model, ulaz: p.input_tokens || 0, izlaz: p.output_tokens || 0 }));
-}
+${GUSTINE[gustina] || GUSTINE.srednje}
 
-// Poruka Claude-a → kartice; greška (GreskaClaude) ako je odbijena, prekinuta ili neispravna.
-function karticeIzPoruke(poruka) {
-  const potrosnja = potrosnjaPoruke(poruka);
-  const rezerva = poruka.content.some(b => b.type === 'fallback');
-  if (poruka.stop_reason === 'refusal') throw Object.assign(new GreskaClaude('Claude je odbio ovaj deo teksta (bezbednosni filter). Deo je preskočen.'), { potrosnja });
-  if (poruka.stop_reason === 'max_tokens') throw Object.assign(new GreskaClaude('Odgovor za ovaj deo je bio predugačak i prekinut je. Deo je preskočen; probaj manju gustinu.'), { potrosnja });
-  const tekst = poruka.content.filter(b => b.type === 'text').map(b => b.text).join('');
-  let kartice;
-  try { kartice = JSON.parse(tekst).kartice; } catch { throw Object.assign(new GreskaClaude('Claude je vratio neispravan odgovor za ovaj deo. Deo je preskočen.'), { potrosnja }); }
-  return {
-    kartice: (kartice || []).filter(k => k && typeof k.pitanje === 'string' && typeof k.odgovor === 'string' && k.pitanje.trim() && k.odgovor.trim())
-      .map(k => ({ pitanje: k.pitanje.trim(), odgovor: k.odgovor.trim() })),
-    potrosnja, rezerva,
-  };
-}
+${FORMAT}
 
-// Jedan deo teksta → { kartice: [{ pitanje, odgovor }], potrosnja: [{ model, ulaz, izlaz }], rezerva: da li je radio rezervni model }.
-export async function karticeZaDeo(api, { modelId, gustina, deo, izvor, signal }) {
-  const m = model(modelId);
-  const zahtev = zahtevZaDeo(m, { gustina, deo, izvor });
-  let poruka;
+Izvor: ${izvor}${deo.naslov ? `\nPoglavlje: ${deo.naslov}` : ''}
+
+<tekst>
+${deo.tekst}
+</tekst>`;
+
+// Jedan deo teksta → spisak kartica { pitanje, odgovor }.
+export async function karticeZaDeo(sample, { gustina, deo, izvor, signal }) {
+  let odgovor;
   try {
-    // Opus i Sonnet: ako bezbednosni filter odbije deo (npr. medicina, hemija), API sam ponavlja zahtev drugim modelom.
-    const tok = m.rezerva
-      ? api.beta.messages.stream({ ...zahtev, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal })
-      : api.messages.stream(zahtev, { signal });
-    poruka = await tok.finalMessage();
+    odgovor = await sample.json(prompt({ gustina, deo, izvor }), { signal, modelTier: 'default' });
   } catch (e) {
     throw prevedi(e);
   }
-  return karticeIzPoruke(poruka);
+  const kartice = Array.isArray(odgovor) ? odgovor : odgovor?.kartice;
+  if (!Array.isArray(kartice)) throw new GreskaClaude('Claude je vratio neispravan odgovor za ovaj deo. Deo je preskočen.');
+  return kartice
+    .filter(k => k && typeof k.pitanje === 'string' && typeof k.odgovor === 'string' && k.pitanje.trim() && k.odgovor.trim())
+    .map(k => ({ pitanje: k.pitanje.trim(), odgovor: k.odgovor.trim() }));
 }
 
+// Greška mogućnosti „sample“ ({ code, message }) → poruka na srpskom.
 function prevedi(e) {
-  if (e instanceof Anthropic.APIUserAbortError || e?.name === 'AbortError') return new GreskaClaude('Otkazano.', { kraj: true });
-  if (e instanceof Anthropic.AuthenticationError) return new GreskaClaude('API ključ nije ispravan. Proveri ga na console.anthropic.com.', { kraj: true });
-  if (e instanceof Anthropic.PermissionDeniedError) return new GreskaClaude('Ovaj API ključ nema pristup izabranom modelu.', { kraj: true });
-  if (e instanceof Anthropic.RateLimitError) return new GreskaClaude('Previše zahteva za ovaj ključ ili nema dovoljno kredita. Sačekaj malo ili dopuni kredit.', { kraj: true });
-  if (e instanceof Anthropic.BadRequestError) {
-    const kredit = /credit|billing/i.test(e.message);
-    return new GreskaClaude(kredit ? 'Na nalogu nema dovoljno kredita (console.anthropic.com → Billing).' : `Claude API je odbio zahtev: ${e.message}`, { kraj: kredit });
+  switch (e?.code) {
+    case 'cancelled': return new GreskaClaude('Otkazano.', { kraj: true });
+    case 'rate_limited': return new GreskaClaude(e.reason === 'usage_limit'
+      ? 'Dostignuto je ograničenje korišćenja Claude-a na tvom nalogu.'
+      : 'Claude trenutno prima previše zahteva.', { kraj: true });
+    case 'not_granted': return new GreskaClaude('Aplikaciji nije dozvoljeno da koristi Claude-a. Dozvola se daje pri prvom pravljenju kartica.', { kraj: true });
+    case 'session_expired': return new GreskaClaude('Sesija je istekla. Prijavi se ponovo na claude.ai.', { kraj: true });
+    case 'sampling_disabled': return new GreskaClaude('Claude nije dostupan za ovaj nalog.', { kraj: true });
+    case 'refused': return new GreskaClaude('Claude je odbio ovaj deo teksta. Deo je preskočen.');
+    case 'invalid_json': return new GreskaClaude('Claude je vratio neispravan odgovor za ovaj deo. Deo je preskočen.');
+    case 'empty_completion': return new GreskaClaude('Claude nije vratio ništa za ovaj deo. Deo je preskočen.');
+    case 'prompt_too_large': return new GreskaClaude('Ovaj deo je predugačak za Claude-a. Deo je preskočen.');
+    case 'upstream_error': return new GreskaClaude('Veza sa Claude-om je prekinuta.', { kraj: true });
+    default: return new GreskaClaude(`Claude nije dostupan (${e?.code || e?.message || e}).`, { kraj: true });
   }
-  if (e instanceof Anthropic.APIConnectionError) return new GreskaClaude('Nema veze sa Claude API-jem. Proveri internet.', { kraj: true });
-  if (e instanceof Anthropic.APIError) return new GreskaClaude(`Greška Claude API-ja (${e.status ?? '?'}): ${e.message}`);
-  return new GreskaClaude(String(e?.message || e));
-}
-
-// Procena cene u dolarima pre slanja: ceo tekst + uputstva na ulazu, a kartice na izlazu.
-export function procenaCene(modelId, tokenaTeksta, brojDelova) {
-  const m = model(modelId);
-  const ulaz = tokenaTeksta + brojDelova * 500;
-  const izlaz = Math.round(tokenaTeksta * 0.3);   // kartice + razmišljanje na nivou „low“
-  return (ulaz * m.ulaz + izlaz * m.izlaz) / 1e6;
-}
-
-// Stvarna cena: svaki pokušaj po ceni svog modela. Rezervni model kog nema u spisku računa se po ceni izabranog (procena).
-export function cena(modelId, potrosnja) {
-  return potrosnja.reduce((zbir, p) => {
-    const m = MODELI.find(x => p.model?.startsWith(x.id)) || model(modelId);
-    return zbir + (p.ulaz * m.ulaz + p.izlaz * m.izlaz) / 1e6;
-  }, 0);
 }

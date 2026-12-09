@@ -1,10 +1,10 @@
-// Svetla i tamna tema, i veličina slova. Podrazumevana je svetla tema i 100% slova; izbor se pamti u browseru
-// (zajednički za obe aplikacije na istom sajtu). Učitava se u <head>, da se stranica odmah iscrta kako treba.
+// Svetla i tamna tema, i veličina slova. Podrazumevana je svetla tema (tamna ako je Claude prikazuje tamno) i 100% slova;
+// izbor se pamti u browseru. Učitava se u <head>, da se stranica odmah iscrta kako treba.
 (() => {
   const koren = document.documentElement;
   const procitaj = kljuc => { try { return localStorage.getItem(kljuc); } catch { return null; } };
   const upisi = (kljuc, v) => { try { localStorage.setItem(kljuc, v); } catch { /* ostaje samo do zatvaranja */ } };
-  koren.dataset.tema = procitaj('tema') || 'svetla';
+  koren.dataset.tema = procitaj('tema') || (koren.dataset.theme === 'dark' ? 'tamna' : 'svetla');
 
   // Veličina slova: cela strana se srazmerno uvećava (CSS zoom = uvećanje ekrana × izbor korisnika), pa se sve
   // (polja, dugmad, tabele) širi zajedno sa slovima. Granice: 80–150%, na telefonu od 100%, jer iPhone sam
