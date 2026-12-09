@@ -142,3 +142,6 @@ h3 { font: 600 17px/1.2 var(--font-body); margin: 16px 0 8px; }
 .poglavlja input { flex: none; width: 18px; height: 18px; align-self: center; }
 .poglavlja span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .poglavlja small { flex: none; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.veza { border: 0; padding: 0; background: none; color: var(--accent); font: 600 15px var(--font-body); text-decoration: underline; cursor: pointer; }
+.spilovi .grupa { margin: 14px 0 6px; padding: 0; border: 0; background: none; font: 600 17px/1.2 var(--font-body); color: var(--ink); }
+.spilovi .grupa:first-child { margin-top: 0; }

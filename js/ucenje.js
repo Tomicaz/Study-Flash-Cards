@@ -24,9 +24,11 @@ export function oceni(kartica, ocena, sada = Date.now()) {
     razmak = 0;
   } else {
     ponavljanja += 1;
-    if (ponavljanja === 1) razmak = 1;
-    else if (ponavljanja === 2) razmak = 6;
-    else razmak = Math.round(razmak * ef);
+    if (ponavljanja === 1) razmak = ocena === 5 ? 4 : 1;   // lako: nova kartica odmah za 4 dana, kao u Anki-ju
+    else {
+      razmak = ponavljanja === 2 ? 6 : Math.round(razmak * ef);
+      if (ocena === 5) razmak = Math.round(razmak * 1.3);   // lako: 30% duži razmak (Anki „easy bonus“)
+    }
     if (ocena === 3) razmak = Math.max(1, Math.round(razmak * 0.8));   // teško: malo kraći razmak nego čist SM-2
   }
   ef = Math.max(1.3, ef + (0.1 - (5 - ocena) * (0.08 + (5 - ocena) * 0.02)));

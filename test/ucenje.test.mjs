@@ -30,6 +30,14 @@ test('lako povećava lakoću, teško skraćuje razmak', () => {
   assert.equal(opisRazmaka(novaKartica('p', 'o'), 4, T), '1 dan');
 });
 
+test('lako se razlikuje od dobrog od prvog ponavljanja (kao Anki): 4 dana, pa razmak × 1,3', () => {
+  const nova = novaKartica('p', 'o');
+  assert.deepEqual([3, 4, 5].map(o => opisRazmaka(nova, o, T)), ['1 dan', '1 dan', '4 dana']);
+  const jednom = oceni(nova, 4, T);
+  assert.deepEqual([3, 4, 5].map(o => oceni(jednom, o, T).razmak), [5, 6, 8]);
+  assert.equal(oceni(oceni(jednom, 4, T), 5, T).razmak, 20);   // treće: 6 × lakoća 2,5 = 15, × 1,3
+});
+
 test('za učenje: samo dospele, najstarije prve', () => {
   const a = { ...novaKartica('a', 'a'), sledeci: T - 5 };
   const b = { ...novaKartica('b', 'b'), sledeci: T - 10 };

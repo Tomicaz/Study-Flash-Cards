@@ -1,8 +1,9 @@
 // Špilovi se čuvaju u bazi ovog artifakta na claude.ai, u privatnom delu korisnika (data/users/<id>/): vidi ih samo on,
 // sa svakog uređaja na kom je prijavljen. Ni vlasnik artifakta ih ne vidi.
 //
-// Špil:     data/users/<id>/<spilId>                 { naziv, napravljen, izvor }
+// Špil:     data/users/<id>/<spilId>                 { naziv, predmet, napravljen, izvor }
 // Kartice:  data/users/<id>/<spilId>/kartice/<n>     { kartice: { <idKartice>: { r, pitanje, odgovor, ef, … } } }
+// Predmeti: data/users/<id>/podesavanja              { predmeti: [naziv…] } (svi ikad uneti, i kad špila više nema)
 // Kartice su u dokumentima po 200 (dokument sme najviše 256 KiB), pa ocena kartice upisuje samo nju.
 //
 // Ova strana je jedini izvor istine dok je otvorena: svaka izmena prvo menja špilove u memoriji, pa se upisuje u bazu,
@@ -11,7 +12,9 @@ import { novaKartica } from './ucenje.js';
 
 const PO_DOKUMENTU = 200;
 let db = null, korisnik = null;
-let spilovi = [];   // [{ id, naziv, napravljen, izvor, kartice: [{ id, deo, r, pitanje, odgovor, ef, razmak, ponavljanja, sledeci }] }]
+let spilovi = [];   // [{ id, naziv, predmet, napravljen, izvor, kartice: [{ id, deo, r, pitanje, odgovor, ef, razmak, ponavljanja, sledeci }] }]
+let zapamceniPredmeti = [];
+const PODESAVANJA = 'podesavanja';   // id dokumenta u istoj kolekciji kao špilovi; nije špil
 
 export class GreskaSkladista extends Error {}
 const NEMA_MESTA = 'Baza aplikacije je puna. Izvezi i obriši špil koji ti ne treba, pa pokušaj ponovo.';
@@ -27,6 +30,7 @@ export async function povezi(claude) {
 }
 
 const spilRef = id => db.collection(`data/users/${korisnik}`).doc(id);
+const podesavanjaRef = () => spilRef(PODESAVANJA);
 const deoRef = (id, n) => spilRef(id).collection('kartice').doc(String(n));
 
 // Jedan upis za drugim po dokumentu (baza traži da se upisi u isti dokument ne preklapaju).
@@ -53,13 +57,14 @@ const polja = k => ({ r: k.r, pitanje: k.pitanje, odgovor: k.odgovor, ef: k.ef, 
 
 export async function ucitaj() {
   const snimak = await db.collection(`data/users/${korisnik}`).get();
-  spilovi = await Promise.all(snimak.docs.map(async d => {
+  zapamceniPredmeti = snimak.docs.find(d => d.id === PODESAVANJA)?.data().predmeti || [];
+  spilovi = await Promise.all(snimak.docs.filter(d => d.id !== PODESAVANJA).map(async d => {
     const delovi = await spilRef(d.id).collection('kartice').get();
     const kartice = delovi.docs.flatMap(deo => Object.entries(deo.data().kartice || {})
       .map(([id, k]) => ({ ...k, id, deo: Number(deo.id) })));
     kartice.sort((a, b) => a.r - b.r);
-    const { naziv, napravljen, izvor = null } = d.data();
-    return { id: d.id, naziv, napravljen, izvor, kartice };
+    const { naziv, predmet = '', napravljen, izvor = null } = d.data();
+    return { id: d.id, naziv, predmet, napravljen, izvor, kartice };
   }));
   spilovi.sort((a, b) => b.napravljen - a.napravljen);
   return spilovi;
@@ -68,12 +73,32 @@ export async function ucitaj() {
 export const sviSpilovi = () => spilovi;
 export const nadji = id => spilovi.find(s => s.id === id);
 
+// Svi predmeti za predlog: zapamćeni i oni iz špilova, abecedno.
+export const predmeti = () => [...new Set([...zapamceniPredmeti, ...spilovi.map(s => s.predmet)].filter(Boolean))]
+  .sort((a, b) => a.localeCompare(b, 'sr'));
+
+function zapamtiPredmet(predmet) {
+  if (!predmet || zapamceniPredmeti.includes(predmet)) return Promise.resolve();
+  zapamceniPredmeti = [...zapamceniPredmeti, predmet];
+  const lista = zapamceniPredmeti;
+  return upisi(podesavanjaRef(), () => podesavanjaRef().set({ predmeti: lista }));
+}
+
 // Novi špil (odmah u memoriji, upis u pozadini). izvor: podaci za nastavak pravljenja iz PDF-a, ili null.
-export function napraviSpil(naziv, izvor = null) {
-  const spil = { id: crypto.randomUUID?.() || String(Date.now()), naziv, napravljen: Date.now(), izvor, kartice: [] };
+export function napraviSpil(naziv, { predmet = '', izvor = null } = {}) {
+  const spil = { id: crypto.randomUUID?.() || String(Date.now()), naziv, predmet, napravljen: Date.now(), izvor, kartice: [] };
   spilovi.unshift(spil);
-  const upis = upisi(spilRef(spil.id), () => spilRef(spil.id).set({ naziv, napravljen: spil.napravljen, izvor }));
+  const upis = Promise.all([
+    upisi(spilRef(spil.id), () => spilRef(spil.id).set({ naziv, predmet, napravljen: spil.napravljen, izvor })),
+    zapamtiPredmet(predmet),
+  ]);
   return { spil, upis };
+}
+
+export function izmeniPredmet(spil, predmet) {
+  if (spil.predmet === predmet) return Promise.resolve();
+  spil.predmet = predmet;
+  return Promise.all([upisi(spilRef(spil.id), () => spilRef(spil.id).update({ predmet })), zapamtiPredmet(predmet)]);
 }
 
 export function izmeniIzvor(spil, izvor) {

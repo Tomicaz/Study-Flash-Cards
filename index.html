@@ -72,6 +72,7 @@
           <button type="button" class="btn" id="nijednoPoglavlje">Nijedno</button>
           <span class="note" id="izabranoPoglavlja" style="margin:0"></span>
         </div>
+        <p class="note" id="skrivenaPoglavlja" hidden><span id="skrivenaPoglavljaTekst"></span> <button type="button" class="veza" id="prikaziSkrivena">Prikaži ih</button></p>
         <ul class="poglavlja" id="poglavlja"></ul>
       </div>
       <div class="red" style="margin-top:12px">
@@ -84,6 +85,9 @@
         </label>
         <label class="f">Model
           <select id="model"></select>
+        </label>
+        <label class="f">Predmet
+          <input type="text" id="predmet" list="predmetiLista" autocomplete="off" placeholder="npr. Biologija">
         </label>
         <label class="f">Naziv špila
           <input type="text" id="nazivSpila">
@@ -118,6 +122,11 @@
 
   <section class="card" id="izmena" data-boja="narandzasta" hidden>
     <h2 id="izmenaNaslov">Kartice</h2>
+    <div class="red" style="margin-bottom:12px">
+      <label class="f">Predmet
+        <input type="text" id="izmenaPredmet" list="predmetiLista" autocomplete="off" placeholder="bez predmeta">
+      </label>
+    </div>
     <div class="red">
       <button type="button" class="btn zelena" id="izmenaSacuvaj">Sačuvaj izmene</button>
       <button type="button" class="btn plava" id="izmenaDodaj">Dodaj karticu</button>
@@ -125,6 +134,7 @@
     </div>
     <ul class="lista-kartica" id="izmenaLista"></ul>
   </section>
+  <datalist id="predmetiLista"></datalist>
 </main>
 </body>
 </html>
