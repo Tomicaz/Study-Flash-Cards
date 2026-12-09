@@ -97,7 +97,7 @@ async function pitaj(sample, tekst, { modelId, signal, slike }) {
   } catch (e) {
     throw prevedi(e);
   }
-  return { json: rez.truncated ? null : izJsona(rez.text), izabraniModel: rez.modelApplied === m.id };
+  return { json: rez.truncated ? null : izJsona(rez.text), izabraniModel: rez.modelApplied === m.id, skraceno: !!rez.truncated };
 }
 
 // Jedan deo teksta → { kartice: [{ pitanje, odgovor, br? }], odgovori: [{ br, odgovor }], izabraniModel }. Sa ispitnim
@@ -134,6 +134,98 @@ function procitajKartice(json, brojPitanja) {
     odgovori: !brojPitanja || !Array.isArray(json?.odgovori) ? [] : json.odgovori
       .filter(o => o && typeof o.odgovor === 'string' && o.odgovor.trim() && brOk(Number(o.br)))
       .map(o => ({ br: Number(o.br), odgovor: o.odgovor.trim() })),
+  };
+}
+
+// ---------- Skripta za ispit ----------
+// Dva koraka: (1) iz svakog dela gradiva beleške za svako pitanje na koje taj deo odgovara; (2) za svako pitanje ceo,
+// uređen odgovor iz svih njegovih beleški. Šta gradivo ne pokriva, Claude dopisuje iz svog znanja, odvojeno i označeno.
+
+const UPUTSTVO_IZVOD = `Pripremaš skriptu za ispit. Korisnik ti šalje spisak ispitnih pitanja i jedan deo udžbenika ili skripte.
+Tekst je dobijen iz PDF-a: naslovi počinju sa „## “, a svaki red je jedan pasus. Moguće su sitne greške OCR-a; ispravi ih.
+
+Za svako ispitno pitanje na koje ovaj deo teksta daje odgovor, ceo ili delimičan, izdvoj beleške: sve što ovaj deo kaže, a važno je za potpun odgovor na ispitu (pojmovi i definicije, tvrdnje i argumenti, uzroci i posledice, podele i nabrajanja, imena, godine, primeri, formule).
+- Samo ono što piše u ovom tekstu, ništa iz svog znanja.
+- Beleške su sažete, ali potpune: izostavi samo ponavljanja i opšta mesta, nijednu činjenicu.
+- Pitanja na koja ovaj deo ne odgovara preskoči: na njih odgovaraju drugi delovi.
+- Jezik i pismo isti kao u tekstu (latinica ostaje latinica, ćirilica ćirilica).
+Odgovori samo JSON objektom, bez drugog teksta (prazan spisak ako ovaj deo ne odgovara ni na jedno pitanje):
+{"beleske": [{"br": 1, "beleska": "…"}]}`;
+
+// Jedan deo gradiva → { beleske: [{ br, beleska }], izabraniModel }. Ako odgovor ne stane (skraćen), deo se deli na
+// dve polovine (najviše dva puta), pa se beleške spajaju.
+export async function izvodZaDeo(sample, { modelId, deo, izvor, pitanja, signal }, dubina = 0) {
+  const upit = `${UPUTSTVO_IZVOD}
+
+<ispitna_pitanja>
+${pitanja.map((p, i) => `${i + 1}. ${p}`).join('\n')}
+</ispitna_pitanja>
+
+${tekstDela(deo, izvor)}`;
+  const { json, izabraniModel, skraceno } = await pitaj(sample, upit, { modelId, signal });
+  const redovi = deo.tekst.split('\n');
+  if (skraceno && dubina < 2 && redovi.length > 1) {
+    const pola = Math.ceil(redovi.length / 2);
+    const delovi = [redovi.slice(0, pola), redovi.slice(pola)].map(r => ({ ...deo, tekst: r.join('\n') }));
+    const [a, b] = [await izvodZaDeo(sample, { modelId, deo: delovi[0], izvor, pitanja, signal }, dubina + 1),
+      await izvodZaDeo(sample, { modelId, deo: delovi[1], izvor, pitanja, signal }, dubina + 1)];
+    return { beleske: [...a.beleske, ...b.beleske], izabraniModel: a.izabraniModel && b.izabraniModel };
+  }
+  const lista = Array.isArray(json) ? json : json?.beleske;
+  if (!Array.isArray(lista)) throw new GreskaClaude('Claude je vratio neispravan odgovor za ovaj deo. Deo je preskočen.');
+  return {
+    beleske: lista.filter(b => b && typeof b.beleska === 'string' && b.beleska.trim() && Number.isInteger(Number(b.br))
+      && Number(b.br) >= 1 && Number(b.br) <= pitanja.length).map(b => ({ br: Number(b.br), beleska: b.beleska.trim() })),
+    izabraniModel,
+  };
+}
+
+const UPUTSTVO_ODGOVOR = `Pišeš skriptu za ispit: ceo, uređen odgovor na jedno ispitno pitanje, na nivou studija.`;
+const IZ_GRADIVA = `Dobijaš pitanje i beleške iz korisnikovog gradiva (udžbenika ili skripte).
+- Osnova odgovora su beleške: sve važno iz njih ulazi u polje „odgovor“, istim značenjem i terminima kao u gradivu. U „odgovor“ ne stavljaj ništa što nije iz beleški.
+- Ako beleške nisu dovoljne za potpun odgovor kakav se očekuje na ispitu, ono što nedostaje napiši iz svog znanja u polje „dopuna“ (povezan tekst, isti oblik). Ako su dovoljne, „dopuna“ je prazna.`;
+const BEZ_GRADIVA = `Korisnikovo gradivo (udžbenik ili skripta) ne govori o ovom pitanju, pa ceo odgovor pišeš iz svog znanja, u polje „odgovor“; „dopuna“ je prazna. Ako pitanje zavisi od određenog udžbenika ili profesora, napiši najverovatnije tumačenje i to jednom rečenicom naglasi.`;
+const PRAVILA_ODGOVORA = `Pravila:
+- Ne izmišljaj. Činjenicu u koju nisi siguran izostavi.
+- Odgovor počinje suštinom (jedan do dva pasusa), pa sledi razrada.
+- Oblik polja „odgovor“ i „dopuna“: pasusi odvojeni praznim redom; podnaslov (samo u dužem odgovoru) u svom redu, počinje sa „### “; nabrajanje: svaka stavka u svom redu, počinje sa „- “; najvažnije pojmove i imena istakni ovako: **pojam** (umereno, najviše nekoliko u pasusu). Bez drugih oznaka: bez tabela, #, _ i rednih brojeva sa tačkom na početku reda.
+- „ukratko“: 2 do 4 kratke stavke sa suštinom odgovora, za brzo ponavljanje pred ispit.
+- Dužina: koliko pitanje traži; obično 150 do 600 reči, nikad više od 900.
+- Jezik i pismo isti kao u pitanju (latinica ostaje latinica, ćirilica ćirilica). Formule običnim tekstom (npr. E = m·c²).
+- „slika“: predlog jedne slike koja pomaže da se odgovor zapamti, i to samo kad je u odgovoru ključna ličnost (autor, naučnik, istorijska ličnost) ili delo, mesto ili predmet čiji izgled zaista pomaže. Za definicije i apstraktne pojmove: null. Oblik: {"opis": "potpis ispod slike, npr. Rene Dekart (1596–1650)", "pretraga": "naziv za pretragu slike, kao u Vikipediji na engleskom, npr. René Descartes"}.`;
+const FORMAT_ODGOVORA = `Odgovori samo JSON objektom, bez drugog teksta:
+{"ukratko": ["…"], "odgovor": "…", "dopuna": "", "slika": null}`;
+
+// Jedno pitanje i njegove beleške (prazno: gradivo ga ne pokriva) → { ukratko, odgovor, dopuna, slika, van, izabraniModel }.
+// van: ceo odgovor je iz Claude-ovog znanja. slikaDozvoljena: da li u skripti ima još mesta za predlog slike.
+export async function napisiOdgovor(sample, { modelId, pitanje, beleske, slikaDozvoljena, signal }) {
+  const van = !beleske.length;
+  const upit = `${UPUTSTVO_ODGOVOR}
+${van ? BEZ_GRADIVA : IZ_GRADIVA}
+
+${PRAVILA_ODGOVORA}
+${slikaDozvoljena ? '- Slike su retke: u celoj skripti ih je malo, pa predloži sliku samo ako je zaista vredna.' : '- „slika“ mora da bude null: skripta već ima dovoljno slika.'}
+
+${FORMAT_ODGOVORA}
+
+<pitanje>
+${pitanje}
+</pitanje>${van ? '' : `
+
+<beleske_iz_gradiva>
+${beleske.join('\n\n')}
+</beleske_iz_gradiva>`}`;
+  const { json, izabraniModel, skraceno } = await pitaj(sample, upit, { modelId, signal });
+  if (skraceno) throw new GreskaClaude('Odgovor je bio predugačak i prekinut je. Pitanje je preskočeno.');
+  const tekst = v => typeof v === 'string' ? v.trim() : '';
+  if (!tekst(json?.odgovor)) throw new GreskaClaude('Claude je vratio neispravan odgovor. Pitanje je preskočeno.');
+  const s = json.slika;
+  return {
+    ukratko: (Array.isArray(json.ukratko) ? json.ukratko : []).map(tekst).filter(Boolean).slice(0, 5),
+    odgovor: tekst(json.odgovor),
+    dopuna: van ? '' : tekst(json.dopuna),
+    slika: slikaDozvoljena && s && tekst(s.opis) && tekst(s.pretraga) ? { opis: tekst(s.opis), pretraga: tekst(s.pretraga) } : null,
+    van, izabraniModel,
   };
 }
 

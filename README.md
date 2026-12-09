@@ -45,6 +45,33 @@ tokenu.
    uređaju, a ne vidi ih niko drugi, ni vlasnik artifakta. Izvoz u CSV (`pitanje;odgovor`, kroz `downloads`) i uvoz
    CSV-a, za rezervnu kopiju i za Anki/Quizlet.
 
+## Skripta za ispit
+
+Za izabran skup ispitnih pitanja i izabrano gradivo Claude pravi skriptu sa celim odgovorima, u dva koraka:
+1. **Beleške:** gradivo se deli na delove od ~16.000 tokena; iz svakog dela Claude izdvaja beleške za pitanja na koja taj
+   deo odgovara (samo iz teksta). Ako odgovor ne stane, deo se deli na pola (najviše dva puta).
+2. **Odgovori:** za svako pitanje jedna poruka sa svim njegovim beleškama. Claude vraća okvir „Ukratko“ (2–4 stavke),
+   ceo odgovor iz beleški (pasusi, podnaslovi `### `, nabrajanja `- `, istaknuti pojmovi `**…**`), posebno „dopunu“ iz
+   svog znanja kad beleške nisu dovoljne, i ponekad predlog slike (ključna ličnost, delo, mesto). Pitanje bez beleški
+   dobija ceo odgovor iz Claude-ovog znanja, označen. Predloga slika je najviše max(2, pitanja/5).
+
+Posle svakog dela i svakog odgovora sve je sačuvano; posle prekida „Nastavi“ ide dalje bez ponovnog slanja gradiva.
+
+**Slike:** aplikacija u Claude-u ne može da preuzme sliku sa interneta (CSP artifakta dozvoljava samo `data:` i `blob:`).
+Zato Claude predloži sliku i pojam za pretragu, „Potraži“ otvara Wikimedia Commons, a korisnik sačuvanu sliku doda
+jednim klikom. Slika se smanjuje u JPEG ispod ~190 KB (jedan dokument baze) i ulazi u PDF sa potpisom.
+
+**Dopuna sa interneta (most preko četa):** Claude kog aplikacija pita nema pretragu interneta, a Claude u četu je ima.
+„Dopuni sa interneta“ sastavlja poruku (pitanja, odgovori iz gradiva, tačan JSON oblik odgovora, `js/most.js`), korisnik
+je nalepi u Claude čet sa uključenom pretragom, a Claude-ov odgovor nalepi nazad. Aplikacija proverava JSON (oznaka,
+id skripte, brojevi pitanja, samo `https://` adrese) i dodaje dopune sa izvorima i predloge slika sa tačnom adresom.
+
+**PDF** (`pdfSkripta` u `js/pdf-izvoz.js`): naslovna strana, sadržaj sa brojevima strana, pitanje sa brojem u oznaci,
+plavi okvir „Ukratko“, slika sa potpisom, odgovor iz gradiva, zeleni okvir „Sa interneta“ sa izvorima, narandžasti
+„Dopuna iz Claude-ovog znanja“; zaglavlje, podnožje „strana / ukupno“. Tekst se prvo prelama u redove, pa slaže na
+strane; okvir koji pređe stranu dobija pozadinu na obe. Vlasnikove skripte vide svi kojima je podelio aplikaciju (mogu
+da izvezu PDF), a tuđe samo njihov vlasnik.
+
 ## Deljenje
 
 **Vlasnikovo vide svi, a ono što dodaju drugi samo oni.** Gradivo i ispitna pitanja koja doda vlasnik aplikacije
@@ -66,7 +93,7 @@ Pravo upisa se određuje na početku: `user.can("data.write")`; kad platforma ne
 probni upis u `data/users/<id>/proba` (gost dobija `invalid_argument`). Vlasnik i Editori čuvaju u bazi artifakta.
 
 **Rezervna kopija** (svi korisnici): jedan JSON sa špilovima (i napretkom), gradivom (sa tekstom), ispitnim
-pitanjima i predmetima. Vraćanje dodaje samo ono čega nema (po id-u). Gde preuzimanje fajlova nije dozvoljeno, kopija
+pitanjima, skriptama (sa beleškama, odgovorima i slikama) i predmetima. Vraćanje dodaje samo ono čega nema (po id-u). Gde preuzimanje fajlova nije dozvoljeno, kopija
 ide u clipboard, a vraća se nalepljivanjem teksta.
 
 ## Zašto ne GitHub Pages sa Claude Pro nalogom
@@ -86,6 +113,11 @@ data/users/<id>/gradivo/knjige/<pdf>      { ime, sacuvano, brojStrana, usteda, u
 data/users/<id>/gradivo/knjige/<pdf>/tekst/<n>   { tekst }   (sređen tekst, po 100.000 znakova)
 data/users/<id>/ispitna/skupovi/<id>      { naziv, predmet, dodato, pitanja: [tekst…] }
 izvor.pitanja (špil iz ispitnih pitanja): { naziv, lista: [tekst…], pokrivena: [broj…] }
+data/users/<id>/skripte/spisak/<id>       { naziv, predmet, skup, pitanja, gradivo: [{ id, ime }], otisak, delova, gotovo,
+                                            odgovoreno, van, dopunjeno, predlozi, slike, internet }  (poslednjih šest: brojevi pitanja)
+…/skripte/spisak/<id>/izvodi/<n>          { beleske: [{ br, beleska }] }
+…/skripte/spisak/<id>/odgovori/<br>       { ukratko, odgovor, dopuna, van, slika: { opis, pretraga, url? } | null, internet?: { tekst, izvori } }
+…/skripte/spisak/<id>/slike/<br>          { podaci: data:image/jpeg…, sirina, visina }
 data/users/<id>/<spilId>/kartice/<n>      { kartice: { <idKartice>: { r, pitanje, odgovor, ef, razmak, ponavljanja, sledeci } } }
 ```
 
@@ -98,6 +130,7 @@ Deljeno (piše samo vlasnik):
 ```
 deljeno/gradivo/knjige/<pdf>(/tekst/<n>)       vlasnikovo gradivo
 deljeno/ispitna/skupovi/<id>                   vlasnikova ispitna pitanja
+deljeno/skripte/spisak/<id>(/…)                vlasnikove skripte za ispit (isti oblik kao privatne)
 deljeno/spilovi/spisak/<id>                    { naziv, predmet, napravljen, delova, pitanja }
 deljeno/spilovi/spisak/<id>/kartice/<n>        { kartice: { <idKartice>: { r, pitanje, odgovor, br, van } } }  (bez napretka)
 ```
@@ -109,13 +142,15 @@ index.html          cela stranica
 css/stil.css        izgled (isti font, boje, dugmad i tema kao aplikacije u repozitorijumu Fakture)
 js/app.js           tok: veza sa Claude-om → PDF → kartice → špilovi → učenje
 js/tekst.js         čitanje i sređivanje teksta iz PDF-a, provera OCR-a, podela na delove (bez DOM-a; testira se u Node-u)
-js/claude.js        modeli, uputstva (kartice, kartice iz ispitnih pitanja, izdvajanje pitanja), poziv Claude-a (sample),
+js/claude.js        modeli, uputstva (kartice, kartice iz ispitnih pitanja, izdvajanje pitanja, beleške i odgovori
+                    skripte), poziv Claude-a (sample),
                     čitanje JSON-a, poruke o greškama na srpskom
 js/fajlovi.js       ispitna pitanja iz fajla: tekst iz PDF/DOCX/TXT (DOCX bez biblioteke), slike i skeniran PDF kao slike
 js/ucenje.js        SM-2
 js/skladiste.js     baza artifakta (db) ili browser (gost), CSV, rezervna kopija
 js/lokalna-baza.js  baza u browseru (IndexedDB) za goste, isti interfejs kao db
-js/pdf-izvoz.js     PDF sa ispitnim pitanjima i celim odgovorima (jsPDF)
+js/pdf-izvoz.js     PDF sa ispitnim pitanjima i celim odgovorima, i PDF skripte za ispit (jsPDF)
+js/most.js          dopuna skripte sa interneta preko Claude četa: poruka za čet i provera nalepljenog odgovora
 js/tema.js          svetla/tamna tema i veličina slova (preuzeto iz Faktura)
 lib/                pdf.js 3.11 (iz Faktura), jsPDF 4.2.1 (MIT)
 fontovi/            Atkinson Hyperlegible Next (OFL); DejaVu Sans za PDF, podskup (slobodna licenca, DejaVu-LICENSE.txt)

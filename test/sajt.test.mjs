@@ -952,3 +952,155 @@ test('vlasnikovo pre deljenja (u privatnom delu) prelazi u deljeni; obrisan špi
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
+
+// ---------- Skripta za ispit ----------
+
+// Claude za skriptu: beleške iz gradiva za pitanja 1 i 2 (3 nema u gradivu); odgovori; slika samo uz pitanje 1.
+// stani(): odgovor tada vraća ograničenje korišćenja.
+const claudeZaSkriptu = (stani = () => false) => prompt => {
+  if (/Pripremaš skriptu za ispit/.test(prompt)) return { odgovor: { beleske: [
+    { br: 1, beleska: 'Ćelija je osnovna jedinica građe živih bića.' }, { br: 2, beleska: 'Jedro sadrži DNK. Mitohondrije: disanje.' }, { br: 9, beleska: 'Van spiska.' }] } };
+  if (/Pišeš skriptu za ispit/.test(prompt)) {
+    if (stani()) return { greska: 'rate_limited', reason: 'usage_limit' };
+    const pitanje = prompt.split('<pitanje>')[1];
+    const prvo = /Šta je ćelija\?/.test(pitanje);
+    return { odgovor: /<beleske_iz_gradiva>/.test(prompt)
+      ? { ukratko: ['Ćelija je osnova života.'], odgovor: `Iz gradiva: **ćelija** je osnovna jedinica.\n\n### Delovi\n- **Jedro**: sadrži DNK.\n- **Mitohondrije**: disanje.`,
+        dopuna: prvo ? 'Ćeliju je prvi opisao **Robert Huk**.' : '', slika: prvo ? { opis: 'Robert Huk (1635–1703)', pretraga: 'Robert Hooke' } : null }
+      : { ukratko: ['Biljke prave glukozu.'], odgovor: 'Fotosinteza je proces u kom biljke prave **glukozu**.', dopuna: 'ne sme', slika: null } };
+  }
+  return odgovor(1);
+};
+const tekstPdf = (strana, ime) => strana.evaluate(async ime => {
+  const f = window.__preuzeto.find(x => x.filename === ime);
+  const dok = await pdfjsLib.getDocument({ data: new Uint8Array(await f.blob.arrayBuffer()) }).promise;
+  let tekst = '';
+  for (let i = 1; i <= dok.numPages; i++) tekst += (await (await dok.getPage(i)).getTextContent()).items.map(x => x.str).join(' ') + '\n';
+  return { tekst: tekst.replace(/\s+/g, ' '), strana: dok.numPages, slika: /\/Subtype\s*\/Image/.test(await f.blob.text()) };
+}, ime);
+
+test('skripta za ispit: beleške iz gradiva, celi odgovori, nastavak posle prekida, slike, PDF, kopija i deljenje', async () => {
+  let poziv = 0;   // drugi odgovor naleti na ograničenje
+  const { strana, greske, pitanja, kontekst } = await novaStrana(claudeZaSkriptu(() => ++poziv === 2));
+  assert.equal(await strana.isDisabled('#napraviSkriptu'), true);   // nema pitanja
+  assert.equal(await strana.isHidden('#skriptaBezPitanja'), false);
+  await spremiPdf(strana);
+  await strana.waitForSelector('#gradivoPoruka.ok');
+  await strana.click('#pitanjaRucno');
+  await strana.fill('#skupNaziv', 'Jun');
+  await strana.fill('#skupPredmet', 'Biologija');
+  await strana.fill('#skupPitanja', 'Šta je ćelija?\nKoji su delovi ćelije?\nŠta je fotosinteza?');
+  await strana.click('#skupSacuvaj');
+  await strana.waitForSelector('#pitanjaPoruka.ok');
+  assert.equal(await strana.inputValue('#skriptaNaziv'), 'Biologija: Jun');
+  assert.equal(await strana.isChecked('#skriptaGradivo input'), true);   // jedino gradivo je izabrano
+
+  // Prvi odgovor prolazi, drugi naleti na ograničenje: urađeno ostaje, „Nastavi“ ne šalje gradivo ponovo.
+  const pre = pitanja.length;
+  await strana.click('#napraviSkriptu');
+  await strana.waitForSelector('#skriptaPoruka.err');
+  assert.match(await strana.textContent('#skriptaPoruka'), /^Dostignuto je ograničenje korišćenja Claude-a na tvom nalogu\. Skripta „Biologija: Jun“: odgovoreno 1 od 3\..*kasnije klikni „Nastavi“/);
+  const beleskePitanja = pitanja.slice(pre).filter(p => /Pripremaš skriptu/.test(p));
+  assert.equal(beleskePitanja.length, 1);
+  assert.match(beleskePitanja[0], /<ispitna_pitanja>\n1\. Šta je ćelija\?\n2\. Koji su delovi ćelije\?\n3\. Šta je fotosinteza\?\n<\/ispitna_pitanja>/);
+  assert.match(beleskePitanja[0], /<tekst>\n## /);
+  await strana.click('#skripteLista button:has-text("Nastavi")');
+  await strana.waitForSelector('#skriptaPoruka.warn');
+  assert.equal(await strana.textContent('#skriptaPoruka'), 'Gotovo. Skripta „Biologija: Jun“: odgovoreno 3 od 3. Za pitanje 3 gradivo nema odgovor, pa je ceo odgovor iz Claude-ovog znanja (označeno). Dopuna iz Claude-ovog znanja: pitanje 1 (označeno). Claude je predložio 1 sliku: dodaješ ih dugmetom „Slike“, nije obavezno. PDF se pravi dugmetom „PDF“.');
+  const posle = pitanja.slice(pre);
+  assert.equal(posle.filter(p => /Pripremaš skriptu/.test(p)).length, 1);   // beleške samo jednom
+  const odgovori = posle.filter(p => /Pišeš skriptu/.test(p));
+  assert.equal(odgovori.length, 4);   // 1, 2 (ograničenje), 2, 3
+  assert.match(odgovori[0], /<beleske_iz_gradiva>\nĆelija je osnovna jedinica građe živih bića\.\n<\/beleske_iz_gradiva>/);
+  assert.doesNotMatch(odgovori[3], /<beleske_iz_gradiva>/);
+  assert.match(odgovori[3], /gradivo \(udžbenik ili skripta\) ne govori o ovom pitanju/);
+  assert.match(await strana.textContent('#skripteLista'), /Biologija: Jun\s*Biologija, odgovoreno 3 od 3, slike 0 od 1/);
+
+  // Slika: predlog sa vezom za pretragu, dodavanje, prikaz.
+  await strana.click('#skripteLista button:has-text("Slike")');
+  await strana.waitForSelector('#skriptaSlikeLista li');
+  assert.match(await strana.textContent('#skriptaSlikeLista'), /1\. Robert Huk \(1635–1703\)\s*Šta je ćelija\?/);
+  assert.match(await strana.getAttribute('#skriptaSlikeLista a', 'href'), /^https:\/\/commons\.wikimedia\.org\/w\/index\.php\?search=Robert%20Hooke&/);
+  await strana.setInputFiles('#skriptaSlikeLista input[type=file]', join(KOREN, 'test/primeri/pitanja.png'));
+  await strana.waitForSelector('#skriptaSlikeLista img');
+  assert.equal(await strana.textContent('#skriptaPoruka'), 'Slika je dodata uz pitanje 1.');
+  assert.match(await strana.textContent('#skripteLista'), /slike 1 od 1/);
+  assert.match(await strana.getAttribute('#skriptaSlikeLista img', 'src'), /^data:image\/jpeg;base64,/);
+
+  // Dopuna sa interneta preko Claude četa: poruka za čet, pa nalepljen odgovor (sa tekstom oko JSON-a).
+  await strana.click('#skripteLista button:has-text("Dopuni sa interneta")');
+  await strana.waitForFunction(() => document.querySelector('#mostPoruka').value);
+  const zaCet = await strana.inputValue('#mostPoruka');
+  assert.match(zaCet, /iz predmeta „Biologija“/);
+  assert.match(zaCet, /<pitanje br="1">\nŠta je ćelija\?\n\nOdgovor iz gradiva:\nIz gradiva: \*\*ćelija\*\* je osnovna jedinica\./);
+  assert.match(zaCet, /<pitanje br="3">\nŠta je fotosinteza\?\n\nU gradivu NEMA odgovora/);
+  assert.match(zaCet, /za najviše 2 pitanja u celoj skripti/);
+  const id = zaCet.match(/"skripta": "([^"]+)"/)[1];
+  await strana.fill('#mostOdgovor', 'nešto bez JSON-a');
+  await strana.click('#mostUbaci');
+  await strana.waitForSelector('#skriptaPoruka.err');
+  assert.match(await strana.textContent('#skriptaPoruka'), /^U nalepljenom tekstu nema dopune/);
+  const izCeta = { oznaka: 'skripta-dopuna', skripta: id,
+    dopune: [{ br: 1, tekst: 'Ćelijsku teoriju su postavili **Šlajden i Švan** 1839.', izvori: [{ naslov: 'Britannica: Cell theory', url: 'https://www.britannica.com/science/cell-theory' }, { naslov: 'loš', url: 'javascript:alert(1)' }] },
+      { br: 3, tekst: 'Fotosinteza se odvija u **hloroplastima**.', izvori: [] }, { br: 7, tekst: 'van spiska' }],
+    slike: [{ br: 3, url: 'https://commons.wikimedia.org/wiki/File:Leaf.jpg', opis: 'List biljke' }] };
+  await strana.fill('#mostOdgovor', `Evo dopune:\n\n\`\`\`json\n${JSON.stringify(izCeta)}\n\`\`\`\nSrećno!`);
+  await strana.click('#mostUbaci');
+  await strana.waitForSelector('#skriptaPoruka.ok');
+  assert.equal(await strana.textContent('#skriptaPoruka'), 'Sa interneta su dopunjena pitanja 1, 3; u PDF-u su u zelenom okviru, sa izvorima. Predloženo slika: 1; dodaješ ih dugmetom „Slike“.');
+  assert.equal(await strana.isHidden('#skriptaMost'), true);
+  assert.match(await strana.textContent('#skripteLista'), /odgovoreno 3 od 3, slike 1 od 2, sa interneta 2/);
+  await strana.click('#skripteLista button:has-text("Slike")');
+  await strana.waitForSelector('#skriptaSlikeLista li:nth-child(2)');
+  assert.equal(await strana.getAttribute('#skriptaSlikeLista li:nth-child(2) a', 'href'), 'https://commons.wikimedia.org/wiki/File:Leaf.jpg');
+  assert.equal(await strana.textContent('#skriptaSlikeLista li:nth-child(2) a'), 'Otvori sliku');
+  await strana.click('#skriptaSlikeZatvori');
+
+  // PDF: naslovna, sadržaj, okviri, slika.
+  await strana.click('#skripteLista button:has-text("PDF")');
+  await strana.waitForFunction(() => window.__preuzeto.some(f => f.filename.endsWith('.pdf')));
+  const pdf = await tekstPdf(strana, 'Biologija - Jun - skripta za ispit.pdf');
+  assert.match(pdf.tekst, /SKRIPTA ZA ISPIT Biologija: Jun Biologija/);
+  assert.match(pdf.tekst, /ODGOVORENO 3 od 3/);
+  assert.match(pdf.tekst, /Sadržaj 1\. Šta je ćelija\?[ .]*3 2\. Koji su delovi ćelije\?[ .]*\d 3\. Šta je fotosinteza\?/);
+  assert.match(pdf.tekst, /1 Šta je ćelija\? UKRATKO Ćelija je osnova života\. Robert Huk \(1635–1703\) Iz gradiva: ćelija je osnovna jedinica\. Delovi Jedro ?: sadrži DNK\./);
+  assert.match(pdf.tekst, /DOPUNA IZ CLAUDE-OVOG ZNANJA · NIJE IZ GRADIVA, PROVERI Ćeliju je prvi opisao Robert Huk ?\./);
+  assert.match(pdf.tekst, /3 Šta je fotosinteza\? CEO ODGOVOR JE IZ CLAUDE-OVOG ZNANJA/);
+  assert.match(pdf.tekst, /SA INTERNETA Ćelijsku teoriju su postavili Šlajden i Švan ?1839\. IZVORI 1\. Britannica: Cell theory: https:\/\/www\.britannica\.com\/science\/cell-theory DOPUNA IZ CLAUDE-OVOG ZNANJA/);
+  assert.match(pdf.tekst, /SA INTERNETA Fotosinteza se odvija u hloroplastima ?\./);
+  assert.doesNotMatch(pdf.tekst, /javascript:|van spiska/);
+  assert.doesNotMatch(pdf.tekst, /ne sme/);   // „dopuna“ uz odgovor van gradiva se ne prikazuje
+  assert.match(pdf.tekst, /3 \/ \d/);
+  assert.equal(pdf.slika, true);
+
+  // Rezervna kopija nosi skriptu sa odgovorima i slikom; vraća se na drugom uređaju.
+  await strana.click('#kopijaIzvoz');
+  await strana.waitForFunction(() => window.__preuzeto.some(f => f.filename.endsWith('.json')));
+  const { filename, tekst } = await strana.evaluate(() => window.__preuzeto.find(f => f.filename.endsWith('.json')));
+  const kopija = JSON.parse(tekst);
+  assert.equal(kopija.skripte.length, 1);
+  assert.equal(Object.keys(kopija.skripte[0].odgovori).length, 3);
+  assert.match(kopija.skripte[0].podaciSlika[1].podaci, /^data:image\/jpeg/);
+  const b = await baza(strana);
+  assert.ok(Object.keys(b).some(p => p.startsWith('deljeno/skripte/spisak/')));   // vlasnikova skripta je deljena
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+
+  const drugi = await novaStrana(uspeh(1), { pre: 'window.__gost = true' });
+  await drugi.strana.setInputFiles('#kopijaUvoz', { name: filename, mimeType: 'application/json', buffer: Buffer.from(tekst) });
+  await drugi.strana.waitForSelector('#spiloviPoruka.ok');
+  assert.match(await drugi.strana.textContent('#spiloviPoruka'), /skripti: 1\.$/);
+  assert.match(await drugi.strana.textContent('#skripteLista'), /Biologija: Jun\s*Biologija, odgovoreno 3 od 3, slike 1 od 2, sa interneta 2/);
+  assert.deepEqual(drugi.greske, []);
+  await drugi.kontekst.close();
+
+  // Gost vlasnika: vidi vlasnikovu skriptu i pravi PDF, ali je ne menja.
+  const g = await novaStrana(uspeh(1), { pre: 'window.__gost = true', baza: b });
+  assert.match(await g.strana.textContent('#skripteLista'), /odgovoreno 3 od 3, slike 1 od 2, sa interneta 2, od vlasnika aplikacije/);
+  assert.deepEqual(await g.strana.locator('#skripteLista button').allTextContents(), ['PDF']);
+  await g.strana.click('#skripteLista button:has-text("PDF")');
+  await g.strana.waitForFunction(() => window.__preuzeto.some(f => f.filename.endsWith('.pdf')));
+  assert.equal((await tekstPdf(g.strana, 'Biologija - Jun - skripta za ispit.pdf')).slika, true);
+  assert.deepEqual(g.greske, []);
+  await g.kontekst.close();
+});
