@@ -24,6 +24,12 @@ tokenu.
    Model se bira: Claude Haiku 5.5 (podrazumevano, najbrži i najmanje troši), Sonnet 5.5 ili Opus 5.5; izbor se pamti u
    browseru. Ako izabrani model nije dostupan na nalogu, Claude odgovara modelom istog nivoa (`quick`, `default`,
    `complex`), a aplikacija to javlja (`modelApplied`).
+   **Ispitna pitanja** (nije obavezno): skup pitanja se dodaje iz PDF-a, Word-a (.docx), teksta (.txt) ili slika
+   (fotografija, sken; skeniran PDF se pretvara u slike). Claude izdvaja pitanja (sa slika ih i čita), korisnik ih
+   proverava i ispravlja (jedno po redu) i čuva, sa nazivom i predmetom. Kad je skup izabran („Kartice iz“), kartice se
+   prave samo za ta pitanja: svaki deo gradiva ide uz spisak pitanja, odgovori se uzimaju isključivo iz tog dela, dugi
+   odgovori se dele na više kartica sa užim pitanjima, kartice idu redom pitanja, a na kraju se javlja za koja pitanja
+   odgovor nije nađen. Špil iz pitanja ne troši poglavlja. Bez skupa kartice se prave iz celog izabranog gradiva.
 5. Posle svakog dela kartice i napredak („urađeno N od M delova“) su sačuvani. Ako se pravljenje prekine (ograničenje
    korišćenja, otkazivanje, zatvorena strana), napravljene kartice ostaju, a kad se kasnije izabere **isti PDF**
    (prepoznaje se po otisku teksta), dugme „Nastavi“ nastavlja od prvog neurađenog dela.
@@ -49,6 +55,8 @@ data/users/<id>/<spilId>                  { naziv, predmet, napravljen, izvor | 
 data/users/<id>/podesavanja               { predmeti: [naziv…] }
 data/users/<id>/gradivo/knjige/<pdf>      { ime, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }
 data/users/<id>/gradivo/knjige/<pdf>/tekst/<n>   { tekst }   (sređen tekst, po 100.000 znakova)
+data/users/<id>/ispitna/skupovi/<id>      { naziv, predmet, dodato, pitanja: [tekst…] }
+izvor.pitanja (špil iz ispitnih pitanja): { naziv, lista: [tekst…], pokrivena: [broj…] }
 data/users/<id>/<spilId>/kartice/<n>      { kartice: { <idKartice>: { r, pitanje, odgovor, ef, razmak, ponavljanja, sledeci } } }
 ```
 
@@ -63,7 +71,9 @@ index.html          cela stranica
 css/stil.css        izgled (isti font, boje, dugmad i tema kao aplikacije u repozitorijumu Fakture)
 js/app.js           tok: veza sa Claude-om → PDF → kartice → špilovi → učenje
 js/tekst.js         čitanje i sređivanje teksta iz PDF-a, provera OCR-a, podela na delove (bez DOM-a; testira se u Node-u)
-js/claude.js        modeli, uputstvo za kartice, poziv Claude-a (sample), čitanje JSON-a, poruke o greškama na srpskom
+js/claude.js        modeli, uputstva (kartice, kartice iz ispitnih pitanja, izdvajanje pitanja), poziv Claude-a (sample),
+                    čitanje JSON-a, poruke o greškama na srpskom
+js/fajlovi.js       ispitna pitanja iz fajla: tekst iz PDF/DOCX/TXT (DOCX bez biblioteke), slike i skeniran PDF kao slike
 js/ucenje.js        SM-2
 js/skladiste.js     baza artifakta (db) i CSV
 js/tema.js          svetla/tamna tema i veličina slova (preuzeto iz Faktura)
@@ -90,4 +100,4 @@ koja preživljava ponovno učitavanje strane.
 
 Artifakt objavljuje Claude (claude.ai ili Claude Code sa claude.ai nalogom), alatom za objavljivanje iz fajlova:
 `index.html`, `css/`, `js/`, `lib/` i `fontovi/*.woff2`, na artifakt `aae325db-7e57-4791-8638-32d72dc1eef1`.
-Mogućnosti artifakta: `sample`, `db`, `user`, `downloads`.
+Mogućnosti artifakta: `sample` (sa slikama), `db`, `user`, `downloads`.

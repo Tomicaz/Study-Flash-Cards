@@ -6,6 +6,7 @@
 // Predmeti: data/users/<id>/podesavanja              { predmeti: [naziv…] } (svi ikad uneti, i kad špila više nema)
 // Gradivo:  data/users/<id>/gradivo/knjige/<otisak PDF-a>          { ime, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }
 //           data/users/<id>/gradivo/knjige/<otisak PDF-a>/tekst/<n> { tekst }  (sređen tekst PDF-a, po 100.000 znakova)
+// Ispitna:  data/users/<id>/ispitna/skupovi/<id>     { naziv, predmet, dodato, pitanja: [tekst…] }
 // Kartice su u dokumentima po 200 (dokument sme najviše 256 KiB), pa ocena kartice upisuje samo nju.
 //
 // Ova strana je jedini izvor istine dok je otvorena: svaka izmena prvo menja špilove u memoriji, pa se upisuje u bazu,
@@ -17,7 +18,8 @@ let db = null, korisnik = null;
 let spilovi = [];   // [{ id, naziv, predmet, napravljen, izvor, kartice: [{ id, deo, r, pitanje, odgovor, ef, razmak, ponavljanja, sledeci }] }]
 let zapamceniPredmeti = [];
 let gradivo = [];   // [{ id, ime, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }], bez teksta
-const PODESAVANJA = 'podesavanja', GRADIVO = 'gradivo';   // id-ovi u istoj kolekciji kao špilovi; nisu špilovi
+let skupovi = [];   // ispitna pitanja: [{ id, naziv, predmet, dodato, pitanja }]
+const PODESAVANJA = 'podesavanja', GRADIVO = 'gradivo', ISPITNA = 'ispitna';   // id-ovi u kolekciji špilova; nisu špilovi
 const ZNAKOVA_PO_DOKUMENTU = 100000;   // ćirilica je 2 bajta po znaku, pa dokument ostaje ispod 256 KiB
 
 export class GreskaSkladista extends Error {}
@@ -37,6 +39,7 @@ const spilRef = id => db.collection(`data/users/${korisnik}`).doc(id);
 const podesavanjaRef = () => spilRef(PODESAVANJA);
 const knjigaRef = id => spilRef(GRADIVO).collection('knjige').doc(id);
 const tekstRef = (id, n) => knjigaRef(id).collection('tekst').doc(String(n));
+const skupoviRef = () => spilRef(ISPITNA).collection('skupovi');
 const deoRef = (id, n) => spilRef(id).collection('kartice').doc(String(n));
 
 // Jedan upis za drugim po dokumentu (baza traži da se upisi u isti dokument ne preklapaju).
@@ -66,7 +69,8 @@ export async function ucitaj() {
   zapamceniPredmeti = snimak.docs.find(d => d.id === PODESAVANJA)?.data().predmeti || [];
   gradivo = (await spilRef(GRADIVO).collection('knjige').get()).docs.map(d => ({ ...d.data(), id: d.id }))
     .sort((a, b) => b.sacuvano - a.sacuvano);
-  spilovi = await Promise.all(snimak.docs.filter(d => d.id !== PODESAVANJA && d.id !== GRADIVO).map(async d => {
+  skupovi = (await skupoviRef().get()).docs.map(d => ({ ...d.data(), id: d.id })).sort((a, b) => b.dodato - a.dodato);
+  spilovi = await Promise.all(snimak.docs.filter(d => ![PODESAVANJA, GRADIVO, ISPITNA].includes(d.id)).map(async d => {
     const delovi = await spilRef(d.id).collection('kartice').get();
     const kartice = delovi.docs.flatMap(deo => Object.entries(deo.data().kartice || {})
       .map(([id, k]) => ({ ...k, id, deo: Number(deo.id) })));
@@ -158,6 +162,25 @@ export function zameniKartice(spil, kartice) {
     poslovi.push(upisi(ref, () => ref.set({ kartice: mapa })));
   }
   return Promise.all(poslovi);
+}
+
+// ---------- Ispitna pitanja ----------
+
+export const sviSkupovi = () => skupovi;
+export const nadjiSkup = id => skupovi.find(s => s.id === id);
+
+// Novi skup (bez id-a) ili izmena postojećeg. Vraća sačuvan skup.
+export async function sacuvajSkup({ id = crypto.randomUUID?.() || String(Date.now()), naziv, predmet = '', pitanja, dodato = Date.now() }) {
+  const zapis = { naziv, predmet, dodato, pitanja };
+  await Promise.all([upisi(skupoviRef().doc(id), () => skupoviRef().doc(id).set(zapis)), zapamtiPredmet(predmet)]);
+  const skup = { ...zapis, id };
+  skupovi = [skup, ...skupovi.filter(s => s.id !== id)].sort((a, b) => b.dodato - a.dodato);
+  return skup;
+}
+
+export function obrisiSkup(id) {
+  skupovi = skupovi.filter(s => s.id !== id);
+  return upisi(skupoviRef().doc(id), () => skupoviRef().doc(id).delete());
 }
 
 // ---------- Gradivo ----------

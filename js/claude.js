@@ -20,24 +20,52 @@ Pravila za kartice:
 - Preskoči sadržaj, predgovor, spiskove literature, zahvalnice i ostale delove bez gradiva. Ako u delu nema gradiva, vrati prazan spisak.
 - Formule piši običnim tekstom (npr. E = m·c², a² + b² = c²).`;
 
+// Kad korisnik ima ispitna pitanja: kartice samo za njih, a odgovori samo iz poslatog dela gradiva.
+const UPUTSTVO_PITANJA = `Praviš fleš kartice za učenje za ispit. Korisnik ti šalje spisak ispitnih pitanja koja će sigurno biti na ispitu i jedan deo udžbenika ili skripte.
+Tekst je dobijen iz PDF-a: naslovi počinju sa „## “, a svaki red je jedan pasus. Moguće su sitne greške OCR-a; ispravi ih u karticama.
+
+Pravila:
+- Za svako ispitno pitanje na koje ovaj deo teksta daje odgovor, ceo ili delimičan, napravi kartice. Pitanja na koja ovaj deo ne odgovara preskoči: na njih odgovaraju drugi delovi.
+- Odgovor uzimaj isključivo iz ovog teksta. Ne dodaj ništa što u tekstu ne piše, ni iz opšteg znanja.
+- Ako je odgovor kratak (do dve rečenice), napravi jednu karticu sa ispitnim pitanjem kakvo jeste.
+- Ako je odgovor dug, podeli ga na više kartica: svaka ima uže pitanje koje proverava jedan deo odgovora (npr. „Šta je …?“, „Koja su tri … ?“, „Zašto …?“) i kratak odgovor, a sve kartice tog pitanja zajedno pokrivaju ceo odgovor iz teksta. Uže pitanje je jasno i samo za sebe, bez „prema tekstu“.
+- Uz svaku karticu navedi broj ispitnog pitanja na koje se odnosi (polje „br“).
+- Jezik i pismo kartica su isti kao u tekstu (latinica ostaje latinica, ćirilica ćirilica).
+- Formule piši običnim tekstom (npr. E = m·c², a² + b² = c²).`;
+
 export class GreskaClaude extends Error {
   constructor(poruka, { kraj = false } = {}) { super(poruka); this.kraj = kraj; }   // kraj: ne nastavlja se sa ostalim delovima
 }
 
 const FORMAT = `Odgovori samo JSON objektom, bez drugog teksta, ovog oblika:
 {"kartice": [{"pitanje": "…", "odgovor": "…"}]}`;
+const FORMAT_PITANJA = `Odgovori samo JSON objektom, bez drugog teksta, ovog oblika (prazan spisak ako ovaj deo ne odgovara ni na jedno pitanje):
+{"kartice": [{"br": 1, "pitanje": "…", "odgovor": "…"}]}`;
 
-export const prompt = ({ gustina, deo, izvor }) => `${UPUTSTVO}
+const tekstDela = (deo, izvor) => `Izvor: ${izvor}${deo.naslov ? `\nPoglavlje: ${deo.naslov}` : ''}
+
+<tekst>
+${deo.tekst}
+</tekst>`;
+
+// pitanja: spisak ispitnih pitanja, ili null za kartice iz celog teksta.
+export const prompt = ({ gustina, deo, izvor, pitanja }) => pitanja?.length
+  ? `${UPUTSTVO_PITANJA}
+
+${FORMAT_PITANJA}
+
+<ispitna_pitanja>
+${pitanja.map((p, i) => `${i + 1}. ${p}`).join('\n')}
+</ispitna_pitanja>
+
+${tekstDela(deo, izvor)}`
+  : `${UPUTSTVO}
 
 ${GUSTINE[gustina] || GUSTINE.srednje}
 
 ${FORMAT}
 
-Izvor: ${izvor}${deo.naslov ? `\nPoglavlje: ${deo.naslov}` : ''}
-
-<tekst>
-${deo.tekst}
-</tekst>`;
+${tekstDela(deo, izvor)}`;
 
 // Modeli koje korisnik bira. Nivo (tier) je rezerva: ako izabrani model nije dostupan na nalogu, Claude odgovara modelom
 // tog nivoa, bez greške. Haiku je podrazumevani: najbrži i najmanje troši ograničenje korišćenja.
@@ -48,25 +76,50 @@ export const MODELI = [
 ];
 export const model = id => MODELI.find(m => m.id === id) || MODELI[0];
 
-// Jedan deo teksta → { kartice: [{ pitanje, odgovor }], izabraniModel: da li je odgovorio baš izabrani model }.
+// Jedan poziv Claude-a → { json, izabraniModel: da li je odgovorio baš izabrani model }.
 // Koristi se sample, a ne sample.json, jer samo sample javlja koji model je odgovorio (modelApplied).
-export async function karticeZaDeo(sample, { modelId, gustina, deo, izvor, signal }) {
+async function pitaj(sample, tekst, { modelId, signal, slike }) {
   const m = model(modelId);
   let rez;
   try {
-    rez = await sample(prompt({ gustina, deo, izvor }), { signal, model: m.id, modelTier: m.nivo });
+    rez = await sample(tekst, { signal, model: m.id, modelTier: m.nivo, ...(slike?.length ? { images: slike } : {}) });
   } catch (e) {
     throw prevedi(e);
   }
-  const odgovor = rez.truncated ? null : izJsona(rez.text);
-  const kartice = Array.isArray(odgovor) ? odgovor : odgovor?.kartice;
+  return { json: rez.truncated ? null : izJsona(rez.text), izabraniModel: rez.modelApplied === m.id };
+}
+
+// Jedan deo teksta → { kartice: [{ pitanje, odgovor, br? }], izabraniModel }. Sa ispitnim pitanjima svaka kartica
+// nosi broj pitanja (br, od 1); kartice sa brojem van spiska se odbacuju.
+export async function karticeZaDeo(sample, { modelId, gustina, deo, izvor, pitanja, signal }) {
+  const { json, izabraniModel } = await pitaj(sample, prompt({ gustina, deo, izvor, pitanja }), { modelId, signal });
+  const kartice = Array.isArray(json) ? json : json?.kartice;
   if (!Array.isArray(kartice)) throw new GreskaClaude('Claude je vratio neispravan odgovor za ovaj deo. Deo je preskočen.');
   return {
     kartice: kartice
       .filter(k => k && typeof k.pitanje === 'string' && typeof k.odgovor === 'string' && k.pitanje.trim() && k.odgovor.trim())
-      .map(k => ({ pitanje: k.pitanje.trim(), odgovor: k.odgovor.trim() })),
-    izabraniModel: rez.modelApplied === m.id,
+      .map(k => pitanja?.length ? { pitanje: k.pitanje.trim(), odgovor: k.odgovor.trim(), br: Number(k.br) } : { pitanje: k.pitanje.trim(), odgovor: k.odgovor.trim() })
+      .filter(k => !pitanja?.length || (Number.isInteger(k.br) && k.br >= 1 && k.br <= pitanja.length)),
+    izabraniModel,
   };
+}
+
+const UPUTSTVO_IZVLACENJE = `Korisnik ti šalje ispitna pitanja: tekst iz fajla, slike (fotografije ili skenove), ili oboje.
+Izvuci spisak pitanja.
+- Svako pitanje prepiši tačno kako je napisano, istim jezikom i pismom. Ispravi samo očigledne greške prepoznavanja slova.
+- Bez rednog broja ili oznake na početku (1., 1), a), •…).
+- Ako pitanje ima podpitanja (a, b, c…), ostaju u istom pitanju, u jednom redu.
+- Naslove, uputstva, bodove, imena i ostalo što nije pitanje izostavi.
+- Ako nema nijednog pitanja, vrati prazan spisak.
+Odgovori samo JSON objektom, bez drugog teksta: {"pitanja": ["…", "…"]}`;
+
+// Tekst i/ili slike → spisak ispitnih pitanja (stringovi).
+export async function izvuciPitanja(sample, { modelId, tekst, slike, signal }) {
+  const upit = `${UPUTSTVO_IZVLACENJE}${tekst?.trim() ? `\n\n<tekst_iz_fajla>\n${tekst.trim()}\n</tekst_iz_fajla>` : ''}${slike?.length ? `\n\nPriloženo slika: ${slike.length}.` : ''}`;
+  const { json } = await pitaj(sample, upit, { modelId, signal, slike });
+  const pitanja = Array.isArray(json) ? json : json?.pitanja;
+  if (!Array.isArray(pitanja)) throw new GreskaClaude('Claude nije vratio spisak pitanja. Pokušaj ponovo.');
+  return pitanja.filter(p => typeof p === 'string' && p.trim()).map(p => p.trim().replace(/\s+/g, ' '));
 }
 
 // JSON iz odgovora: ceo odgovor, ili sadržaj bloka ```, ili tekst od prve { do poslednje }. Inače null.
@@ -88,6 +141,8 @@ function prevedi(e) {
     case 'not_granted': return new GreskaClaude('Aplikaciji nije dozvoljeno da koristi Claude-a. Dozvola se daje pri prvom pravljenju kartica.', { kraj: true });
     case 'session_expired': return new GreskaClaude('Sesija je istekla. Prijavi se ponovo na claude.ai.', { kraj: true });
     case 'sampling_disabled': return new GreskaClaude('Claude nije dostupan za ovaj nalog.', { kraj: true });
+    case 'images_unavailable': return new GreskaClaude('Slike ne mogu da se pošalju Claude-u u ovom prikazu. Otvori aplikaciju na claude.ai.', { kraj: true });
+    case 'image_rejected': return new GreskaClaude('Claude ne može da pročita ovu sliku (vrsta ili veličina). Probaj JPG ili PNG.', { kraj: true });
     case 'refused': return new GreskaClaude('Claude je odbio ovaj deo teksta. Deo je preskočen.');
     case 'invalid_json': return new GreskaClaude('Claude je vratio neispravan odgovor za ovaj deo. Deo je preskočen.');
     case 'empty_completion': return new GreskaClaude('Claude nije vratio ništa za ovaj deo. Deo je preskočen.');
