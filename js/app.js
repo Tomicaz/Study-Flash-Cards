@@ -2,7 +2,7 @@
 // Aplikacija radi kao artifakt na claude.ai: Claude-a pita kroz mogućnost „sample“, špilove čuva u bazi artifakta („db“),
 // a fajlove daje kroz „downloads“. Otvorena bilo gde drugde (npr. GitHub Pages) samo upućuje na Claude.
 import { ocistiDokument, proveraOcr, podeliNaDelove, procenaTokena } from './tekst.js';
-import { karticeZaDeo, GreskaClaude } from './claude.js';
+import { MODELI, model, karticeZaDeo, GreskaClaude } from './claude.js';
 import { novaKartica, oceni, redZaUcenje, opisRazmaka, OCENE } from './ucenje.js';
 import { povezi, ucitaj, sviSpilovi, nadji, napraviSpil, izmeniIzvor, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv } from './skladiste.js';
 
@@ -65,6 +65,13 @@ function vanClaudea() {
 }
 
 const sakrijOstalo = () => { for (const el of document.querySelectorAll('main > section:not(#veza)')) el.hidden = true; };
+
+// ---------- Izbor modela (pamti se u ovom browseru) ----------
+
+const izborModela = $('model');
+for (const m of MODELI) izborModela.add(new Option(`${m.ime}: ${m.opis}`, m.id));
+izborModela.value = model((() => { try { return localStorage.getItem('fk-model'); } catch { return null; } })()).id;
+izborModela.addEventListener('change', () => { try { localStorage.setItem('fk-model', izborModela.value); } catch { /* samo za ovu posetu */ } });
 
 // ---------- 1. PDF → sređen tekst ----------
 
@@ -190,15 +197,17 @@ async function napravi(dok, spil) {
   napredak.max = dok.delovi.length;
   napredak.value = spil.izvor.gotovo;
   const preskoceni = [];
-  let napravljeno = 0, prekid = null;   // napravljeno: u ovom prolazu (za poruku o napretku)
+  const m = model(izborModela.value);
+  let napravljeno = 0, prekid = null, zamena = false;   // zamena: neki deo nije napravio izabrani model   // napravljeno: u ovom prolazu (za poruku o napretku)
   const obrisan = () => !nadji(spil.id) && `Špil „${spil.naziv}“ je obrisan, pa je pravljenje prekinuto.`;
   for (let i = spil.izvor.gotovo; i < dok.delovi.length; i++) {
     if ((prekid = obrisan())) break;
     poruka($('pravljenjePoruka'), `Claude pravi kartice: deo ${broj(i + 1)} od ${broj(dok.delovi.length)}${napravljeno ? `, do sada ${kartica(napravljeno)}` : ''}…`);
     let nove = [];
     try {
-      nove = (await karticeZaDeo(sample, { gustina: spil.izvor.gustina, deo: dok.delovi[i], izvor: dok.ime, signal: kontroler.signal }))
-        .map(k => novaKartica(k.pitanje, k.odgovor));
+      const rez = await karticeZaDeo(sample, { modelId: m.id, gustina: spil.izvor.gustina, deo: dok.delovi[i], izvor: dok.ime, signal: kontroler.signal });
+      nove = rez.kartice.map(k => novaKartica(k.pitanje, k.odgovor));
+      zamena ||= !rez.izabraniModel;
     } catch (e) {
       if (!(e instanceof GreskaClaude) || e.kraj) { prekid = e.message; break; }
       preskoceni.push(`deo ${broj(i + 1)}: ${e.message}`);
@@ -219,7 +228,8 @@ async function napravi(dok, spil) {
   if (nadji(spil.id) && !spil.kartice.length && (!spil.izvor.gotovo || !ostalo)) await obrisiSpil(spil).catch(() => {});
   osveziDugme();
   prikaziSpilove();
-  const sazetak = spil.kartice.length ? `U špilu „${spil.naziv}“: ${kartica(spil.kartice.length)}.` : 'Nije napravljena nijedna kartica.';
+  const sazetak = (spil.kartice.length ? `U špilu „${spil.naziv}“: ${kartica(spil.kartice.length)}.` : 'Nije napravljena nijedna kartica.')
+    + (zamena ? ` ${m.ime} nije bio dostupan za sve delove, pa je deo kartica napravio drugi Claude model istog nivoa.` : '');
   if (prekid) {
     const dalje = nadji(spil.id) && ostalo ? ` Ostalo je još ${deo(spil.izvor.delova - spil.izvor.gotovo)}: kasnije ponovo izaberi isti PDF i klikni „Nastavi“.` : '';
     poruka($('pravljenjePoruka'), `${prekid} ${sazetak}${dalje}`, 'err');

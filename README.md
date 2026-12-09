@@ -12,9 +12,12 @@ tokenu.
    „## “. Delovi bez gradiva (literatura, indeks, registar, sadržaj, spisak slika, o autoru…) se izbacuju i prijavljuju.
    PDF bez tekstualnog sloja (sken bez OCR-a) se odbija, uz spisak praznih strana.
 3. Tekst se deli na delove od najviše ~8.000 tokena (po poglavljima kad je moguće; procena: 3 znaka po tokenu za
-   latinicu, 2 za ćirilicu). Svaki deo je jedna poruka Claude-u (mogućnost artifakta `sample`, `sample.json`), koja
-   vraća kartice kao JSON. Troši se ograničenje korišćenja korisnikovog naloga, kao poruke u četu; prvi put Claude
-   pita korisnika da li dozvoljava aplikaciji da ga koristi.
+   latinicu, 2 za ćirilicu). Svaki deo je jedna poruka Claude-u (mogućnost artifakta `sample`), koja vraća kartice kao
+   JSON. Troši se ograničenje korišćenja korisnikovog naloga, kao poruke u četu; prvi put Claude pita korisnika da li
+   dozvoljava aplikaciji da ga koristi.
+   Model se bira: Claude Haiku 5.5 (podrazumevano, najbrži i najmanje troši), Sonnet 5.5 ili Opus 5.5; izbor se pamti u
+   browseru. Ako izabrani model nije dostupan na nalogu, Claude odgovara modelom istog nivoa (`quick`, `default`,
+   `complex`), a aplikacija to javlja (`modelApplied`).
 4. Posle svakog dela kartice i napredak („urađeno N od M delova“) su sačuvani. Ako se pravljenje prekine (ograničenje
    korišćenja, otkazivanje, zatvorena strana), napravljene kartice ostaju, a kad se kasnije izabere **isti PDF**
    (prepoznaje se po otisku teksta), dugme „Nastavi“ nastavlja od prvog neurađenog dela.
@@ -49,7 +52,7 @@ index.html          cela stranica
 css/stil.css        izgled (isti font, boje, dugmad i tema kao aplikacije u repozitorijumu Fakture)
 js/app.js           tok: veza sa Claude-om → PDF → kartice → špilovi → učenje
 js/tekst.js         čitanje i sređivanje teksta iz PDF-a, provera OCR-a, podela na delove (bez DOM-a; testira se u Node-u)
-js/claude.js        uputstvo za kartice, poziv Claude-a (sample.json), poruke o greškama na srpskom
+js/claude.js        modeli, uputstvo za kartice, poziv Claude-a (sample), čitanje JSON-a, poruke o greškama na srpskom
 js/ucenje.js        SM-2
 js/skladiste.js     baza artifakta (db) i CSV
 js/tema.js          svetla/tamna tema i veličina slova (preuzeto iz Faktura)

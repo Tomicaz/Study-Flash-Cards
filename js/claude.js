@@ -39,19 +39,43 @@ Izvor: ${izvor}${deo.naslov ? `\nPoglavlje: ${deo.naslov}` : ''}
 ${deo.tekst}
 </tekst>`;
 
-// Jedan deo teksta → spisak kartica { pitanje, odgovor }.
-export async function karticeZaDeo(sample, { gustina, deo, izvor, signal }) {
-  let odgovor;
+// Modeli koje korisnik bira. Nivo (tier) je rezerva: ako izabrani model nije dostupan na nalogu, Claude odgovara modelom
+// tog nivoa, bez greške. Haiku je podrazumevani: najbrži i najmanje troši ograničenje korišćenja.
+export const MODELI = [
+  { id: 'claude-haiku-5-5', nivo: 'quick', ime: 'Claude Haiku 5.5', opis: 'najbrži, najmanje troši' },
+  { id: 'claude-sonnet-5-5', nivo: 'default', ime: 'Claude Sonnet 5.5', opis: 'bolje kartice' },
+  { id: 'claude-opus-5-5', nivo: 'complex', ime: 'Claude Opus 5.5', opis: 'najbolje, najviše troši' },
+];
+export const model = id => MODELI.find(m => m.id === id) || MODELI[0];
+
+// Jedan deo teksta → { kartice: [{ pitanje, odgovor }], izabraniModel: da li je odgovorio baš izabrani model }.
+// Koristi se sample, a ne sample.json, jer samo sample javlja koji model je odgovorio (modelApplied).
+export async function karticeZaDeo(sample, { modelId, gustina, deo, izvor, signal }) {
+  const m = model(modelId);
+  let rez;
   try {
-    odgovor = await sample.json(prompt({ gustina, deo, izvor }), { signal, modelTier: 'default' });
+    rez = await sample(prompt({ gustina, deo, izvor }), { signal, model: m.id, modelTier: m.nivo });
   } catch (e) {
     throw prevedi(e);
   }
+  const odgovor = rez.truncated ? null : izJsona(rez.text);
   const kartice = Array.isArray(odgovor) ? odgovor : odgovor?.kartice;
   if (!Array.isArray(kartice)) throw new GreskaClaude('Claude je vratio neispravan odgovor za ovaj deo. Deo je preskočen.');
-  return kartice
-    .filter(k => k && typeof k.pitanje === 'string' && typeof k.odgovor === 'string' && k.pitanje.trim() && k.odgovor.trim())
-    .map(k => ({ pitanje: k.pitanje.trim(), odgovor: k.odgovor.trim() }));
+  return {
+    kartice: kartice
+      .filter(k => k && typeof k.pitanje === 'string' && typeof k.odgovor === 'string' && k.pitanje.trim() && k.odgovor.trim())
+      .map(k => ({ pitanje: k.pitanje.trim(), odgovor: k.odgovor.trim() })),
+    izabraniModel: rez.modelApplied === m.id,
+  };
+}
+
+// JSON iz odgovora: ceo odgovor, ili sadržaj bloka ```, ili tekst od prve { do poslednje }. Inače null.
+export function izJsona(tekst) {
+  const blok = tekst.match(/```(?:json)?\s*([\s\S]*?)```/);
+  for (const kandidat of [tekst, blok?.[1], tekst.slice(tekst.indexOf('{'), tekst.lastIndexOf('}') + 1)]) {
+    try { if (kandidat?.trim()) return JSON.parse(kandidat); } catch { /* sledeći */ }
+  }
+  return null;
 }
 
 // Greška mogućnosti „sample“ ({ code, message }) → poruka na srpskom.
