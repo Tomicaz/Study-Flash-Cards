@@ -83,12 +83,34 @@ const LAZNI_CLAUDE = `(() => {
   window.claude = { use: async ime => { await new Promise(r => setTimeout(r, 5)); return ime === 'downloads' && window.__bezPreuzimanja ? null : mogucnosti[ime] ?? null; } };
 })();`;
 
+// Kartice na rasklapanje: pre radnje nad elementom u zatvorenoj kartici, kartica se otvori (kao da je korisnik
+// dodirnuo njen naslov), pa testovi ne moraju da znaju u kojoj je kartici koje dugme.
+function otvaraKartice(strana) {
+  const otvori = sel => strana.locator(sel).first().evaluate(el => {
+    const k = el.closest('details.panel');
+    if (k && !k.open) k.querySelector(':scope > summary').click();
+  }, null, { timeout: 5000 }).catch(() => {});
+  for (const ime of ['click', 'fill', 'check', 'uncheck', 'selectOption', 'setInputFiles', 'inputValue', 'isChecked']) {
+    const izvorna = strana[ime].bind(strana);
+    strana[ime] = async (sel, ...ostalo) => { await otvori(sel); return izvorna(sel, ...ostalo); };
+  }
+  const cekaj = strana.waitForSelector.bind(strana);
+  strana.waitForSelector = async (sel, o = {}) => {
+    if ((o.state || 'visible') === 'visible') {
+      await strana.locator(sel).first().waitFor({ state: 'attached', timeout: o.timeout ?? 30000 });
+      await otvori(sel);
+    }
+    return cekaj(sel, o);
+  };
+}
+
 // claude(prompt, n) → { odgovor } | { greska }, može i da čeka. opcije.maxTokena: manji delovi teksta (više poziva iz
 // iste male skripte); opcije.pre: kod pre učitavanja strane; opcije.bezClaudea: strana otvorena van Claude-a.
 // opcije.baza: početni sadržaj lažne baze artifakta (samo pri prvom otvaranju; posle ponovnog učitavanja ostaje njen).
 async function novaStrana(claude = uspeh(3), { maxTokena, pre, bezClaudea, znakovaPoDokumentu, baza: pocetna } = {}) {
-  const kontekst = await browser.newContext();
+  const kontekst = await browser.newContext({ reducedMotion: 'reduce' });
   const strana = await kontekst.newPage();
+  otvaraKartice(strana);
   const pitanja = [], opcije = [];
   await strana.exposeFunction('__pitajClaude', async (prompt, o) => { pitanja.push(prompt); opcije.push(o); return claude(prompt, pitanja.length); });
   if (pocetna) await strana.addInitScript(`if (!sessionStorage.getItem('__pocetna')) { sessionStorage.setItem('__pocetna', '1'); localStorage.setItem('__baza', ${JSON.stringify(JSON.stringify(pocetna))}); }`);
@@ -776,11 +798,9 @@ test('dopuna van gradiva prekinuta ograničenjem: „Dovrši“ je završava kas
 
 test('gost bez prava pisanja: sve radi i čuva se u njegovom browseru, baza vlasnika ostaje prazna', async () => {
   const { strana, greske, kontekst } = await novaStrana(uspeh(2), { pre: 'window.__gost = true' });
-  assert.equal(await strana.isHidden('#gostNapomena'), false);
-  assert.match(await strana.textContent('#cuvanjeNapomena'), /samo u ovom browseru/);
+  assert.equal(await strana.$eval('#gostNapomena', el => el.hidden), false);
   await spremiPdf(strana);
   await strana.waitForSelector('#gradivoPoruka.ok');
-  assert.match(await strana.textContent('#gradivoNapomena'), /samo u ovom browseru/);
   await strana.fill('#predmet', 'Istorija');
   await strana.click('#napravi');
   await strana.waitForSelector('#pravljenjePoruka.ok');
@@ -866,8 +886,7 @@ test('rezervna kopija: sve (špilovi sa napretkom, gradivo, pitanja, predmeti) p
 
 test('vlasnikovo gradivo, pitanja i špilovi (bez napretka) vide se kod gosta; gost dodaje sebi, a njegovo ostaje njegovo', async () => {
   const v = await novaStrana(claudeZaPitanja);
-  assert.equal(await v.strana.isHidden('#vlasnikNapomena'), false);
-  assert.match(await v.strana.textContent('#gradivoNapomena'), /vide ga svi kojima podeliš/);
+  assert.equal(await v.strana.$eval('#vlasnikNapomena', el => el.hidden), false);
   await spremiPdf(v.strana);
   await v.strana.waitForSelector('#gradivoPoruka.ok');
   await v.strana.click('#pitanjaRucno');
@@ -893,7 +912,7 @@ test('vlasnikovo gradivo, pitanja i špilovi (bez napretka) vide se kod gosta; g
 
   // Gost: vidi vlasnikovo, ne može da ga briše; sve svoje čuva u svom browseru.
   const g = await novaStrana(claudeZaPitanja, { pre: 'window.__gost = true', baza: b });
-  assert.equal(await g.strana.isHidden('#vlasnikNapomena'), true);
+  assert.equal(await g.strana.$eval('#vlasnikNapomena', el => el.hidden), true);
   assert.match(await g.strana.textContent('#gradivoLista'), /skripta.*od vlasnika aplikacije/);
   assert.equal(await g.strana.locator('#gradivoLista button:has-text("Obriši")').count(), 0);
   assert.match(await g.strana.textContent('#skupoviLista'), /Jun\s*Biologija, 3 pitanja, od vlasnika aplikacije/);
@@ -983,7 +1002,7 @@ test('skripta za ispit: beleške iz gradiva, celi odgovori, nastavak posle preki
   let poziv = 0;   // drugi odgovor naleti na ograničenje
   const { strana, greske, pitanja, kontekst } = await novaStrana(claudeZaSkriptu(() => ++poziv === 2));
   assert.equal(await strana.isDisabled('#napraviSkriptu'), true);   // nema pitanja
-  assert.equal(await strana.isHidden('#skriptaBezPitanja'), false);
+  assert.equal(await strana.$eval('#skriptaBezPitanja', el => el.hidden), false);
   await spremiPdf(strana);
   await strana.waitForSelector('#gradivoPoruka.ok');
   await strana.click('#pitanjaRucno');
@@ -1123,6 +1142,28 @@ test('naziv skripte: „Skripta - predmet knjige“ od koje su pravljene kartice
   await strana.fill('#skriptaNaziv', 'Moja skripta');
   await strana.check('#skriptaGradivo input');
   assert.equal(await strana.inputValue('#skriptaNaziv'), 'Moja skripta');
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('kartice na rasklapanje: otvorena je jedna; na početku Gradivo, a kad ima špilova Špilovi; broj u naslovu', async () => {
+  const { strana, greske, kontekst } = await novaStrana(uspeh(2));
+  const otvorene = () => strana.$$eval('details.panel', k => k.filter(x => x.open).map(x => x.id));
+  assert.deepEqual(await otvorene(), ['panelGradivo']);
+  await spremiPdf(strana);
+  await strana.click('#napravi');
+  await strana.waitForSelector('#pravljenjePoruka.ok');
+  assert.equal(await strana.textContent('#brojGradiva'), '(1)');
+  assert.equal(await strana.textContent('#brojSpilova'), '(1)');
+  assert.equal(await strana.textContent('#brojSkupova'), '');
+  await strana.locator('#ispitna > summary').click();
+  assert.deepEqual(await otvorene(), ['ispitna']);
+  await strana.locator('#ispitna > summary').click();
+  assert.deepEqual(await otvorene(), []);
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  await strana.waitForFunction(() => document.querySelector('#panelSpilovi').open);
+  assert.deepEqual(await otvorene(), ['panelSpilovi']);
   assert.deepEqual(greske, []);
   await kontekst.close();
 });

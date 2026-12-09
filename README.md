@@ -6,6 +6,9 @@ tokenu.
 
 **Aplikacija:** https://claude.ai/artifact/N6umLBzdTZfhj4DJY5Dm5S
 
+Strana ima četiri kartice na rasklapanje, kao u Fakturama: Gradivo, Ispitna pitanja, Skripta za ispit i Špilovi.
+Otvorena je jedna (na početku Špilovi, a dok njih nema Gradivo); naslov pokazuje koliko čega ima.
+
 1. Korisnik učita PDF. Tekst se čita **u browseru** (pdf.js), bez slanja fajla bilo kome.
 2. Tekst se sređuje da troši što manje: uklanjaju se zaglavlja, podnožja, brojevi strana i tačkice iz sadržaja,
    spajaju se reči rastavljene crticom i pasusi preko granice strane, ligature postaju obična slova, a naslovi dobijaju
@@ -153,6 +156,8 @@ js/lokalna-baza.js  baza u browseru (IndexedDB) za goste, isti interfejs kao db
 js/pdf-izvoz.js     PDF sa ispitnim pitanjima i celim odgovorima, i PDF skripte za ispit (jsPDF)
 js/most.js          dopuna skripte sa interneta preko Claude četa: poruka za čet i provera nalepljenog odgovora
 js/tema.js          svetla/tamna tema i veličina slova (preuzeto iz Faktura)
+js/kartice.js       kartice na rasklapanje (preuzeto iz Faktura): otvorena je jedna, naslov se lepi uz vrh, na telefonu
+                    se ostale slažu uz ivice ekrana
 lib/                pdf.js 3.11 (iz Faktura), jsPDF 4.2.1 (MIT)
 fontovi/            Atkinson Hyperlegible Next (OFL); DejaVu Sans za PDF, podskup (slobodna licenca, DejaVu-LICENSE.txt)
 test/               testovi; primeri/ su PDF-ovi za testove, alati/napravi_primere.py ih pravi
