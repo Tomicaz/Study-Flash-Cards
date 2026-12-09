@@ -146,3 +146,11 @@ h3 { font: 600 17px/1.2 var(--font-body); margin: 16px 0 8px; }
 .spilovi .grupa { margin: 14px 0 6px; padding: 0; border: 0; background: none; font: 600 17px/1.2 var(--font-body); color: var(--ink); }
 .spilovi .grupa:first-child { margin-top: 0; }
 .oznaka-van { margin-bottom: 8px; font-size: 14px; font-weight: 600; color: var(--boja-kartice, #a35f00); }
+
+/* Skripta za ispit: slike */
+.slike { margin-top: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.slike img { display: block; width: 72px; height: 72px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); }
+.slike .stavka { justify-content: flex-start; }
+.slike .stavka .ime { flex: 1 1 220px; }
+.koraci { margin: 8px 0 12px; padding-left: 22px; color: var(--ink); font-size: 16px; }
+.koraci li + li { margin-top: 4px; }

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#1d5c87">
 <meta name="referrer" content="no-referrer">
 <title>Fleš kartice iz PDF-a</title>
-<meta name="claude:search" content="Aplikacija za učenje koja od OCR-ovane skripte ili knjige u PDF-u pravi fleš kartice (pitanje i odgovor) uz pomoć Claude-a. Kartice se uče sa ponavljanjem u razmacima, kao u Anki-ju, i mogu se izvesti u CSV. Svetle kartice sa obojenim zaglavljima, na srpskom.">
+<meta name="claude:search" content="Aplikacija za učenje koja od OCR-ovane skripte ili knjige u PDF-u pravi fleš kartice (pitanje i odgovor) uz pomoć Claude-a, i skriptu za ispit sa celim odgovorima na ispitna pitanja kao uređen PDF. Kartice se uče sa ponavljanjem u razmacima, kao u Anki-ju. Svetle kartice sa obojenim zaglavljima, na srpskom.">
 <link rel="stylesheet" href="css/stil.css">
 <script src="js/tema.js"></script>
 <script src="lib/pdf.min.js"></script>
@@ -151,8 +151,64 @@
     </div>
   </section>
 
+  <section class="card" id="skriptaOdeljak" data-boja="tirkizna">
+    <h2><span class="step">3</span>Skripta za ispit</h2>
+    <p class="note" style="margin-top:0">Claude prolazi kroz ispitna pitanja i na svako odgovara u celosti, iz izabranog gradiva. Šta u gradivu fali, dopisuje iz svog znanja i to jasno označi. Kad je skripta gotova, „Dopuni sa interneta“ dodaje i dopune sa izvorima sa interneta, preko Claude četa. Dobijaš uređen PDF: naslovnu stranu, sadržaj, okvir „Ukratko“ uz svako pitanje i, gde pomaže, sliku.</p>
+    <ul class="spilovi" id="skripteLista" style="margin-top:12px"></ul>
+    <div id="skriptaSlike" class="slike" hidden>
+      <h3 id="skriptaSlikeNaslov" style="margin-top:0">Slike</h3>
+      <p class="note" style="margin-top:0">Claude je predložio slike uz ova pitanja. „Potraži“ otvara Wikimedia Commons; sačuvaj sliku koja ti se dopada (JPG ili PNG) i dodaj je ovde. Slike nisu obavezne.</p>
+      <ul class="spilovi" id="skriptaSlikeLista"></ul>
+      <div class="red" style="margin-top:10px"><button type="button" class="btn" id="skriptaSlikeZatvori">Zatvori</button></div>
+    </div>
+    <div id="skriptaMost" class="slike" hidden>
+      <h3 id="skriptaMostNaslov" style="margin-top:0">Dopuna sa interneta</h3>
+      <p class="note" style="margin-top:0">Aplikacija u Claude-u ne može na internet, a Claude u četu može. Zato ide u tri koraka:</p>
+      <ol class="koraci">
+        <li>Kopiraj poruku: u njoj su pitanja, odgovori iz gradiva i oblik u kom Claude treba da odgovori.</li>
+        <li>Otvori novi Claude čet, uključi pretragu interneta (Web search) i nalepi poruku. Claude pretraži internet i napiše dopune sa izvorima.</li>
+        <li>Kopiraj ceo Claude-ov odgovor i nalepi ga ispod. Dopune ulaze u skriptu u zelenom okviru, sa izvorima.</li>
+      </ol>
+      <div class="red">
+        <button type="button" class="btn plava" id="mostKopiraj">1. Kopiraj poruku</button>
+        <a class="btn" id="mostCet" href="https://claude.ai/new" target="_blank" rel="noopener">2. Otvori Claude čet</a>
+      </div>
+      <details id="mostPorukaDetalji">
+        <summary>Prikaži poruku (ako kopiranje ne radi)</summary>
+        <textarea id="mostPoruka" class="tekst" readonly></textarea>
+      </details>
+      <label class="f" style="margin-top:12px">3. Claude-ov odgovor iz četa
+        <textarea id="mostOdgovor" rows="5" spellcheck="false" placeholder="Nalepi ovde ceo odgovor, sa JSON blokom na kraju"></textarea>
+      </label>
+      <div class="red" style="margin-top:10px">
+        <button type="button" class="btn zelena" id="mostUbaci">Ubaci u skriptu</button>
+        <button type="button" class="btn" id="mostZatvori">Zatvori</button>
+      </div>
+    </div>
+    <div id="skriptaForma">
+      <h3>Nova skripta</h3>
+      <p class="note" id="skriptaBezPitanja" style="margin-top:0" hidden>Prvo dodaj ispitna pitanja (korak 2).</p>
+      <div class="red">
+        <label class="f">Ispitna pitanja
+          <select id="skriptaSkup"></select>
+        </label>
+        <label class="f">Naziv skripte
+          <input type="text" id="skriptaNaziv" autocomplete="off">
+        </label>
+      </div>
+      <h3>Gradivo iz kog se odgovara</h3>
+      <ul class="poglavlja" id="skriptaGradivo"></ul>
+      <p class="note" id="skriptaGradivoNapomena"></p>
+      <p class="note">Model je isti kao u koraku 1. Claude prvo pročita gradivo i izdvoji beleške za pitanja (jedna poruka na svakih oko 16.000 tokena gradiva), pa napiše odgovore (jedna poruka po pitanju). Ako se dostigne ograničenje, urađeno ostaje i kasnije se nastavlja.</p>
+      <div class="red" style="margin-top:12px"><button type="button" class="btn tirkizna" id="napraviSkriptu">Napravi skriptu</button></div>
+    </div>
+    <progress id="skriptaNapredak" hidden></progress>
+    <div id="skriptaPoruka" class="msg" hidden></div>
+    <button type="button" class="btn crvena" id="skriptaOtkazi" style="margin-top:8px" hidden>Otkaži</button>
+  </section>
+
   <section class="card" data-boja="zelena">
-    <h2><span class="step">3</span>Špilovi</h2>
+    <h2><span class="step">4</span>Špilovi</h2>
     <div id="gostNapomena" class="msg warn" style="margin-bottom:14px" hidden>Koristiš aplikaciju kao gost: špilovi, napredak, gradivo i ispitna pitanja se čuvaju samo u ovom browseru, na ovom uređaju, i ne zauzimaju ničiji Claude nalog. Browser ume da ih obriše (naročito na iPhone-u), zato povremeno sačuvaj rezervnu kopiju; ona služi i za prenos na drugi uređaj.</div>
     <div id="vlasnikNapomena" class="msg" style="margin-bottom:14px" hidden>Ti si vlasnik aplikacije: tvoje gradivo, ispitna pitanja i špilovi (bez tvog napretka u učenju) vidljivi su svima kojima podeliš aplikaciju. Oni mogu da ih koriste i dodaju sebi, ali ne i da ih menjaju; ono što oni dodaju vide samo oni.</div>
     <div id="odVlasnika" hidden>
@@ -171,7 +227,7 @@
       <textarea id="kopijaTekst" rows="4" spellcheck="false" placeholder="Nalepi ovde tekst rezervne kopije"></textarea>
       <div class="red" style="margin-top:8px"><button type="button" class="btn" id="kopijaVrati">Vrati</button></div>
     </details>
-    <p class="note" id="cuvanjeNapomena">Kartice i napredak se čuvaju na tvom Claude nalogu, pa su isti na svakom uređaju; ne vidi ih niko drugi. Izvoz u CSV (pitanje;odgovor) služi za prenos u Anki ili Quizlet, a rezervna kopija čuva sve: špilove sa napretkom, gradivo i ispitna pitanja.</p>
+    <p class="note" id="cuvanjeNapomena">Kartice i napredak se čuvaju na tvom Claude nalogu, pa su isti na svakom uređaju; ne vidi ih niko drugi. Izvoz u CSV (pitanje;odgovor) služi za prenos u Anki ili Quizlet, a rezervna kopija čuva sve: špilove sa napretkom, gradivo, ispitna pitanja i skripte.</p>
     <div id="spiloviPoruka" class="msg" hidden></div>
   </section>
 

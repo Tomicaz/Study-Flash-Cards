@@ -2,14 +2,18 @@
 // Aplikacija radi kao artifakt na claude.ai: Claude-a pita kroz mogućnost „sample“, špilove čuva u bazi artifakta („db“),
 // a fajlove daje kroz „downloads“. Otvorena bilo gde drugde (npr. GitHub Pages) samo upućuje na Claude.
 import { ocistiDokument, proveraOcr, podeliNaDelove, poglavlja } from './tekst.js';
-import { MODELI, model, karticeZaDeo, dopuniOdgovore, izvuciPitanja, GreskaClaude } from './claude.js';
+import { MODELI, model, karticeZaDeo, dopuniOdgovore, izvuciPitanja, izvodZaDeo, napisiOdgovor, GreskaClaude } from './claude.js';
 import { procitajFajlove } from './fajlovi.js';
-import { pdfPitanja } from './pdf-izvoz.js';
+import { pdfPitanja, pdfSkripta } from './pdf-izvoz.js';
+import { porukaZaCet, procitajDopunu } from './most.js';
 import { novaKartica, oceni, redZaUcenje, opisRazmaka, OCENE } from './ucenje.js';
-import { povezi, ucitaj, sviSpilovi, nadji, predmeti, napraviSpil, izmeniPredmet, izmeniIzvor, rezervnaKopija, vratiKopiju, jeVlasnik, deljeniSpiskovi, noveZaMene, dodajSebi, sviSkupovi, nadjiSkup, sacuvajSkup, obrisiSkup, svoGradivo, sacuvajGradivo, procitajGradivo, obrisiGradivo, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv } from './skladiste.js';
+import { povezi, ucitaj, sviSpilovi, nadji, predmeti, napraviSpil, izmeniPredmet, izmeniIzvor, rezervnaKopija, vratiKopiju, jeVlasnik, deljeniSpiskovi, noveZaMene, dodajSebi, sviSkupovi, nadjiSkup, sacuvajSkup, obrisiSkup, svoGradivo, sacuvajGradivo, procitajGradivo, obrisiGradivo, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv,
+  GreskaSkladista, sveSkripte, nadjiSkriptu, novaSkripta, izmeniSkriptu, sacuvajIzvod, procitajIzvode, sacuvajOdgovor, procitajOdgovore,
+  sacuvajSliku, obrisiSliku, procitajSlike, obrisiSkriptu, sacuvajDopunu } from './skladiste.js';
 
 const $ = id => document.getElementById(id);
 const MAX_TOKENA_PO_DELU = 8000;   // jedan deo = jedan zahtev Claude-u; manji delovi = ujednačenije kartice
+const MAX_TOKENA_ZA_BELESKE = 16000;   // skripta: deo gradiva za beleške (izlaz je kratak, pa deo sme da bude veći)
 const broj = n => n.toLocaleString('sr-RS');
 // Srpska množina posle broja: 1, 21… / 2–4, 22–24… / ostalo (i 11–14).
 const mnozina = (n, jedan, dva, pet) => `${broj(n)} ${n % 10 === 1 && n % 100 !== 11 ? jedan : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? dva : pet}`;
@@ -57,16 +61,17 @@ async function pokreni() {
   limitiSlika = sample ? (await sample.limits().catch(() => null))?.images || null : null;
   prikaziGradivo();
   prikaziSkupove();
+  prikaziSkripte();
   $('preuzmiTekst').hidden = !downloads;
   $('gostNapomena').hidden = !gost;
   $('vlasnikNapomena').hidden = !jeVlasnik();
   if (jeVlasnik()) {
     $('gradivoNapomena').textContent = 'Sređen tekst svakog učitanog PDF-a se čuva ovde, na tvom Claude nalogu, i vide ga svi kojima podeliš aplikaciju.';
-    $('cuvanjeNapomena').textContent = 'Kartice i napredak se čuvaju na tvom Claude nalogu, pa su isti na svakom uređaju. Kartice (bez napretka) vide i oni kojima podeliš aplikaciju. Izvoz u CSV (pitanje;odgovor) služi za prenos u Anki ili Quizlet, a rezervna kopija čuva sve: špilove sa napretkom, gradivo i ispitna pitanja.';
+    $('cuvanjeNapomena').textContent = 'Kartice i napredak se čuvaju na tvom Claude nalogu, pa su isti na svakom uređaju. Kartice (bez napretka) vide i oni kojima podeliš aplikaciju. Izvoz u CSV (pitanje;odgovor) služi za prenos u Anki ili Quizlet, a rezervna kopija čuva sve: špilove sa napretkom, gradivo, ispitna pitanja i skripte.';
   }
   if (gost) {
     $('gradivoNapomena').textContent = 'Sređen tekst svakog PDF-a koji učitaš čuva se ovde, samo u ovom browseru; vidiš ga samo ti.';
-    $('cuvanjeNapomena').textContent = 'Kartice i napredak se čuvaju samo u ovom browseru; ne vidi ih niko drugi. Izvoz u CSV (pitanje;odgovor) služi za prenos u Anki ili Quizlet, a rezervna kopija čuva sve: špilove sa napretkom, gradivo i ispitna pitanja.';
+    $('cuvanjeNapomena').textContent = 'Kartice i napredak se čuvaju samo u ovom browseru; ne vidi ih niko drugi. Izvoz u CSV (pitanje;odgovor) služi za prenos u Anki ili Quizlet, a rezervna kopija čuva sve: špilove sa napretkom, gradivo, ispitna pitanja i skripte.';
   }
   if (!sample) poruka($('pdfPoruka'), 'Claude nije dostupan u ovom prikazu, pa se kartice ne mogu praviti. Učenje i uvoz CSV-a rade.', 'warn');
   prikaziSpilove();
@@ -185,6 +190,7 @@ function otvoriTekst(tekst, opis) {
 // ---------- Gradivo: sačuvani sređeni tekstovi ----------
 
 function prikaziGradivo() {
+  formaSkripte();
   const lista = svoGradivo();
   $('gradivo').hidden = !lista.length;
   $('gradivoLista').replaceChildren(...lista.map(g => {
@@ -501,6 +507,7 @@ $('izborSkupa').addEventListener('change', () => {
 
 function prikaziSkupove() {
   osveziIzborSkupa();
+  formaSkripte();
   $('skupoviLista').replaceChildren(...sviSkupovi().map(sk => {
     const li = document.createElement('li');
     li.className = 'stavka';
@@ -599,7 +606,362 @@ $('pitanjaFajl').addEventListener('change', async e => {
   }
 });
 
-// ---------- 3. Špilovi ----------
+// ---------- 3. Skripta za ispit ----------
+// Korak 1: iz svakog dela izabranog gradiva Claude izdvaja beleške za pitanja na koja taj deo odgovara. Korak 2: za
+// svako pitanje piše ceo odgovor iz njegovih beleški (šta fali, dopisuje iz svog znanja, označeno) i ponekad predloži
+// sliku. Posle svakog dela i svakog odgovora sve je sačuvano, pa se posle prekida nastavlja dugmetom „Nastavi“.
+
+let skriptaKontroler = null;
+let gradivoSkripteRucno = null;   // Set id-ova gradiva koje je korisnik sam čekirao, ili null (predlog po predmetu)
+let nazivSkripteRucno = false;
+const nedovrsenaSkripta = sk => sk.gotovo < sk.delova || sk.odgovoreno.length < sk.pitanja.length;
+const maxSlika = sk => Math.max(2, Math.ceil(sk.pitanja.length / 5));
+const predmetGradiva = g => sviSpilovi().find(s => s.izvor?.pdf === g.id && s.predmet)?.predmet || '';
+const nazivZaSkup = sk => sk ? (sk.predmet && !sk.naziv.includes(sk.predmet) ? `${sk.predmet}: ${sk.naziv}` : sk.naziv) : '';
+const spisakBrojeva = (lista, jedno, vise) => `${lista.length === 1 ? jedno : vise} ${lista.join(', ')}`;
+
+// Izbor skupa pitanja i gradiva za novu skriptu; gradivo istog predmeta je unapred čekirano.
+function formaSkripte() {
+  const skupovi = sviSkupovi();
+  const bio = $('skriptaSkup').value;
+  $('skriptaSkup').replaceChildren(...skupovi.map(sk => new Option(`${sk.naziv} (${broj(sk.pitanja.length)})`, sk.id)));
+  $('skriptaSkup').value = nadjiSkup(bio) ? bio : (nadjiSkup(poslednjiSkup) ? poslednjiSkup : skupovi[0]?.id || '');
+  $('skriptaBezPitanja').hidden = !!skupovi.length;
+  const skup = nadjiSkup($('skriptaSkup').value);
+  if (!nazivSkripteRucno) $('skriptaNaziv').value = nazivZaSkup(skup);
+  const gradivo = svoGradivo();
+  const predlog = new Set(gradivo.filter(g => skup?.predmet && predmetGradiva(g) === skup.predmet).map(g => g.id));
+  if (!predlog.size && gradivo.length === 1) predlog.add(gradivo[0].id);
+  const izabrano = gradivoSkripteRucno || predlog;
+  $('skriptaGradivo').hidden = !gradivo.length;
+  $('skriptaGradivo').replaceChildren(...gradivo.map(g => {
+    const li = document.createElement('li');
+    li.innerHTML = '<label><input type="checkbox"><span></span></label>';
+    const c = li.querySelector('input');
+    c.value = g.id;
+    c.checked = izabrano.has(g.id);
+    const p = predmetGradiva(g);
+    li.querySelector('span').textContent = `${g.ime} (${broj(g.brojStrana)} str.${p ? ', ' + p : ''}${g.moje ? '' : ', od vlasnika aplikacije'})`;
+    return li;
+  }));
+  osveziSkriptuDugme();
+}
+const izabranoGradivoSkripte = () => [...$('skriptaGradivo').querySelectorAll('input:checked')].map(c => svoGradivo().find(g => g.id === c.value)).filter(Boolean);
+function osveziSkriptuDugme() {
+  const n = izabranoGradivoSkripte().length;
+  $('skriptaGradivoNapomena').textContent = !svoGradivo().length
+    ? 'Nema sačuvanog gradiva: učitaj PDF u koraku 1. Bez gradiva svi odgovori su iz Claude-ovog znanja.'
+    : n ? '' : 'Nije izabrano gradivo: svi odgovori biće iz Claude-ovog znanja (označeni).';
+  $('napraviSkriptu').disabled = !sample || !spremno || !!skriptaKontroler || !nadjiSkup($('skriptaSkup').value);
+}
+$('skriptaSkup').addEventListener('change', () => { gradivoSkripteRucno = null; formaSkripte(); });
+$('skriptaNaziv').addEventListener('input', () => { nazivSkripteRucno = !!$('skriptaNaziv').value.trim(); });
+$('skriptaGradivo').addEventListener('change', () => {
+  gradivoSkripteRucno = new Set(izabranoGradivoSkripte().map(g => g.id));
+  osveziSkriptuDugme();
+});
+
+// Spojen tekst gradiva skripte, istim redom kao kad je počela.
+async function tekstGradiva(knjige) {
+  const delovi = [];
+  for (const k of knjige) {
+    if (!svoGradivo().some(g => g.id === k.id)) throw new GreskaSkladista(`Gradivo „${k.ime}“ više ne postoji, pa beleške ne mogu da se nastave.`);
+    delovi.push(await procitajGradivo(k.id));
+  }
+  return delovi.join('\n');
+}
+
+$('napraviSkriptu').addEventListener('click', async () => {
+  const skup = nadjiSkup($('skriptaSkup').value);
+  if (!skup || skriptaKontroler || !sample) return;
+  const knjige = izabranoGradivoSkripte();
+  $('napraviSkriptu').disabled = true;
+  poruka($('skriptaPoruka'), 'Pripremam gradivo…');
+  try {
+    const tekst = knjige.length ? await tekstGradiva(knjige) : '';
+    const delova = tekst ? podeliNaDelove(tekst, MAX_TOKENA_ZA_BELESKE).length : 0;
+    const sk = await novaSkripta({
+      naziv: $('skriptaNaziv').value.trim() || nazivZaSkup(skup), predmet: skup.predmet || '',
+      skup: skup.naziv, pitanja: [...skup.pitanja], gradivo: knjige.map(g => ({ id: g.id, ime: g.ime })), otisak: otisak(tekst), delova,
+    });
+    nazivSkripteRucno = false;
+    prikaziSkripte();
+    radiSkriptu(sk);
+  } catch (e) {
+    poruka($('skriptaPoruka'), e.message || String(e), 'err');
+    osveziSkriptuDugme();
+  }
+});
+$('skriptaOtkazi').addEventListener('click', () => skriptaKontroler?.abort());
+
+async function radiSkriptu(sk) {
+  skriptaKontroler = new AbortController();
+  osveziSkriptuDugme();
+  prikaziSkripte();
+  $('skriptaOtkazi').hidden = false;
+  const napredak = $('skriptaNapredak');
+  napredak.hidden = false;
+  napredak.max = sk.delova + sk.pitanja.length;
+  napredak.value = sk.gotovo + sk.odgovoreno.length;
+  const m = model(izborModela.value);
+  const preskoceno = [];
+  let prekid = null, zamena = false;
+  const obrisana = () => !nadjiSkriptu(sk.id) && `Skripta „${sk.naziv}“ je obrisana, pa je pravljenje prekinuto.`;
+  const kraj = e => !(e instanceof GreskaClaude) || e.kraj;
+  const izvor = sk.gradivo.map(g => g.ime).join(', ');
+
+  // 1. Beleške iz gradiva, deo po deo.
+  if (sk.gotovo < sk.delova) {
+    let delovi = [];
+    try {
+      const tekst = await tekstGradiva(sk.gradivo);
+      if (otisak(tekst) !== sk.otisak) throw new GreskaSkladista('Gradivo ove skripte je u međuvremenu promenjeno, pa beleške ne mogu da se nastave. Napravi novu skriptu.');
+      delovi = podeliNaDelove(tekst, MAX_TOKENA_ZA_BELESKE);
+    } catch (e) { prekid = e.message; }
+    for (let i = sk.gotovo; !prekid && i < delovi.length; i++) {
+      poruka($('skriptaPoruka'), `Claude čita gradivo i izdvaja beleške za pitanja: deo ${broj(i + 1)} od ${broj(delovi.length)}…`);
+      let beleske = [];
+      try {
+        const rez = await izvodZaDeo(sample, { modelId: m.id, deo: delovi[i], izvor, pitanja: sk.pitanja, signal: skriptaKontroler.signal });
+        beleske = rez.beleske;
+        zamena ||= !rez.izabraniModel;
+      } catch (e) {
+        if (kraj(e)) { prekid = e.message; break; }
+        preskoceno.push(`deo gradiva ${broj(i + 1)}: ${e.message.replace(' Deo je preskočen.', '')}`);
+      }
+      if ((prekid = obrisana())) break;
+      try { await sacuvajIzvod(sk, i, beleske); await izmeniSkriptu(sk, { gotovo: i + 1 }); } catch (e) { prekid = e.message; break; }
+      napredak.value = sk.gotovo + sk.odgovoreno.length;
+      prikaziSkripte();
+    }
+  }
+
+  // 2. Odgovori, pitanje po pitanje.
+  if (!prekid && !(prekid = obrisana())) {
+    let beleske = [];
+    try { beleske = await procitajIzvode(sk); } catch (e) { prekid = e.message; }
+    for (let br = 1; !prekid && br <= sk.pitanja.length; br++) {
+      if (sk.odgovoreno.includes(br)) continue;
+      poruka($('skriptaPoruka'), `Claude piše odgovor na pitanje ${broj(br)} od ${broj(sk.pitanja.length)}…`);
+      try {
+        const { izabraniModel, ...odg } = await napisiOdgovor(sample, {
+          modelId: m.id, pitanje: sk.pitanja[br - 1], beleske: beleske.filter(b => b.br === br).map(b => b.beleska),
+          slikaDozvoljena: sk.predlozi.length < maxSlika(sk), signal: skriptaKontroler.signal,
+        });
+        zamena ||= !izabraniModel;
+        if ((prekid = obrisana())) break;
+        await sacuvajOdgovor(sk, br, odg);
+      } catch (e) {
+        if (e instanceof GreskaSkladista || kraj(e)) { prekid = e.message; break; }
+        preskoceno.push(`pitanje ${broj(br)}: ${e.message.replace(/ (Deo|Pitanje) je preskočen[o]?\./, '').replace(' za ovaj deo', '')}`);
+      }
+      napredak.value = sk.gotovo + sk.odgovoreno.length;
+      prikaziSkripte();
+    }
+  }
+
+  skriptaKontroler = null;
+  $('skriptaOtkazi').hidden = true;
+  napredak.hidden = true;
+  osveziSkriptuDugme();
+  prikaziSkripte();
+  const n = sk.pitanja.length;
+  const sazetak = `Skripta „${sk.naziv}“: odgovoreno ${broj(sk.odgovoreno.length)} od ${broj(n)}.`
+    + (sk.van.length ? ` Za ${spisakBrojeva(sk.van, 'pitanje', 'pitanja')} gradivo nema odgovor, pa je ceo odgovor iz Claude-ovog znanja (označeno).` : '')
+    + (sk.dopunjeno.length ? ` Dopuna iz Claude-ovog znanja: ${spisakBrojeva(sk.dopunjeno, 'pitanje', 'pitanja')} (označeno).` : '')
+    + (sk.predlozi.length ? ` Claude je predložio ${mnozina(sk.predlozi.length, 'sliku', 'slike', 'slika')}: dodaješ ih dugmetom „Slike“, nije obavezno.` : '')
+    + (zamena ? ` ${m.ime} nije bio dostupan za sve poruke, pa je deo uradio drugi Claude model istog nivoa.` : '');
+  const ostalo = nadjiSkriptu(sk.id) && nedovrsenaSkripta(sk);
+  if (prekid) poruka($('skriptaPoruka'), `${prekid} ${nadjiSkriptu(sk.id) ? sazetak : ''}${ostalo ? ' Urađeno je sačuvano; kasnije klikni „Nastavi“ kod ove skripte.' : ''}`.trim(), 'err');
+  else if (preskoceno.length) poruka($('skriptaPoruka'), `${sazetak} Preskočeno: ${preskoceno.join('; ')}. „Nastavi“ ponovo pokušava preskočena pitanja.`, 'warn');
+  else poruka($('skriptaPoruka'), `Gotovo. ${sazetak} PDF se pravi dugmetom „PDF“.`, sk.van.length || sk.dopunjeno.length ? 'warn' : 'ok');
+}
+
+function prikaziSkripte() {
+  if (!spremno) return;
+  $('skripteLista').replaceChildren(...sveSkripte().map(sk => {
+    const li = document.createElement('li');
+    li.className = 'stavka';
+    li.innerHTML = '<div class="ime"></div><div class="dugmad"></div>';
+    const n = sk.pitanja.length;
+    li.querySelector('.ime').append(sk.naziv, Object.assign(document.createElement('small'), {
+      textContent: [sk.predmet, `odgovoreno ${broj(sk.odgovoreno.length)} od ${broj(n)}`,
+        sk.predlozi.length ? `slike ${broj(sk.slike.length)} od ${broj(sk.predlozi.length)}` : '',
+        sk.internet?.length ? `sa interneta ${broj(sk.internet.length)}` : '',
+        nedovrsenaSkripta(sk) ? 'nije završena' : '', sk.moje ? '' : 'od vlasnika aplikacije'].filter(Boolean).join(', '),
+    }));
+    const dugme = (tekst, boja, radnja) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', className: `btn ${boja}`, textContent: tekst });
+      b.addEventListener('click', () => radnja(b));
+      li.querySelector('.dugmad').append(b);
+      return b;
+    };
+    if (downloads && sk.odgovoreno.length) dugme('PDF', 'tirkizna', b => izveziSkriptu(sk, b));
+    if (sk.moje && sk.odgovoreno.length) dugme('Dopuni sa interneta', 'zelena', () => otvoriMost(sk));
+    if (sk.moje && sk.predlozi.length) dugme(`Slike (${broj(sk.slike.length)}/${broj(sk.predlozi.length)})`, 'plava', () => otvoriSlike(sk));
+    if (sk.moje && sample && nedovrsenaSkripta(sk)) dugme('Nastavi', 'zelena', () => { if (!skriptaKontroler) radiSkriptu(sk); }).disabled = !!skriptaKontroler;
+    if (sk.moje) dugme('Obriši', 'crvena', b => {
+      if (!b.dataset.potvrda) {
+        b.dataset.potvrda = '1';
+        b.textContent = 'Sigurno obriši?';
+        setTimeout(() => { if (b.isConnected) { delete b.dataset.potvrda; b.textContent = 'Obriši'; } }, 4000);
+        return;
+      }
+      if (slikeZa === sk.id) zatvoriSlike();
+      if (mostZa === sk.id) zatvoriMost();
+      obrisiSkriptu(sk.id).catch(e => poruka($('skriptaPoruka'), e.message, 'err'));
+      prikaziSkripte();
+    });
+    return li;
+  }));
+}
+
+async function izveziSkriptu(sk, dugme) {
+  dugme.disabled = true;
+  poruka($('skriptaPoruka'), 'Pravim PDF…');
+  try {
+    const [odgovori, slike] = await Promise.all([procitajOdgovore(sk), procitajSlike(sk)]);
+    const stavke = sk.pitanja.map((pitanje, i) => {
+      const odg = odgovori[i + 1] || null;
+      const sl = slike[i + 1];
+      return { br: i + 1, pitanje, odgovor: odg, slika: sl && odg ? { ...sl, opis: odg.slika?.opis || '' } : null };
+    });
+    const blob = await pdfSkripta({ naslov: sk.naziv, predmet: sk.predmet, skup: sk.skup, gradivo: sk.gradivo.map(g => g.ime),
+      datum: new Date(sk.napravljena).toLocaleDateString('sr-RS'), stavke });
+    poruka($('skriptaPoruka'), '');
+    await preuzmi(`${sk.naziv} - skripta za ispit.pdf`, blob, 'application/pdf', $('skriptaPoruka'));
+  } catch (e) { poruka($('skriptaPoruka'), `PDF nije napravljen: ${e.message || e}`, 'err'); }
+  dugme.disabled = false;
+}
+
+// ---- Dopuna sa interneta preko Claude četa (vidi most.js) ----
+
+let mostZa = null;   // id skripte koja se dopunjuje
+async function otvoriMost(sk) {
+  zatvoriSlike();
+  mostZa = sk.id;
+  $('skriptaMost').hidden = false;
+  $('skriptaMostNaslov').textContent = `Dopuna sa interneta: ${sk.naziv}`;
+  $('mostOdgovor').value = '';
+  $('mostPoruka').value = '';
+  try {
+    const odgovori = await procitajOdgovore(sk);
+    if (mostZa !== sk.id) return;
+    $('mostPoruka').value = porukaZaCet(sk, odgovori, maxSlika(sk));
+    $('skriptaMost').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (e) { poruka($('skriptaPoruka'), e.message, 'err'); }
+}
+function zatvoriMost() { $('skriptaMost').hidden = true; mostZa = null; }
+$('mostZatvori').addEventListener('click', zatvoriMost);
+$('mostKopiraj').addEventListener('click', async () => {
+  const tekst = $('mostPoruka').value;
+  if (!tekst) return;
+  try {
+    await navigator.clipboard.writeText(tekst);
+    poruka($('skriptaPoruka'), 'Poruka je kopirana. Otvori Claude čet, uključi pretragu interneta i nalepi je.', 'ok');
+  } catch {
+    $('mostPorukaDetalji').open = true;
+    $('mostPoruka').focus();
+    $('mostPoruka').select();
+    poruka($('skriptaPoruka'), 'Kopiranje nije dozvoljeno u ovom prikazu: poruka je označena ispod, kopiraj je ručno.', 'warn');
+  }
+});
+$('mostUbaci').addEventListener('click', async () => {
+  const sk = nadjiSkriptu(mostZa);
+  if (!sk) return;
+  $('mostUbaci').disabled = true;
+  try {
+    const dopuna = procitajDopunu($('mostOdgovor').value, sk);
+    await sacuvajDopunu(sk, dopuna);
+    zatvoriMost();
+    prikaziSkripte();
+    const brojevi = dopuna.dopune.map(d => d.br).sort((a, b) => a - b);
+    poruka($('skriptaPoruka'), [
+      brojevi.length ? `Sa interneta su dopunjena ${brojevi.length === 1 ? 'pitanje' : 'pitanja'} ${brojevi.join(', ')}; u PDF-u su u zelenom okviru, sa izvorima.` : '',
+      dopuna.slike.length ? `Predloženo slika: ${broj(dopuna.slike.length)}; dodaješ ih dugmetom „Slike“.` : '',
+    ].filter(Boolean).join(' '), 'ok');
+  } catch (e) { poruka($('skriptaPoruka'), e.message || String(e), 'err'); }
+  $('mostUbaci').disabled = false;
+});
+
+// ---- Slike: Claude predloži, korisnik doda (aplikacija u Claude-u ne može sama da preuzme sliku sa interneta) ----
+
+let slikeZa = null;   // id skripte čije se slike menjaju
+async function otvoriSlike(sk) {
+  zatvoriMost();
+  slikeZa = sk.id;
+  $('skriptaSlike').hidden = false;
+  $('skriptaSlikeNaslov').textContent = `Slike: ${sk.naziv}`;
+  $('skriptaSlikeLista').replaceChildren();
+  try {
+    const [odgovori, slike] = await Promise.all([procitajOdgovore(sk), procitajSlike(sk)]);
+    if (slikeZa !== sk.id) return;
+    $('skriptaSlikeLista').replaceChildren(...sk.predlozi.filter(br => odgovori[br]?.slika).map(br => redSlike(sk, br, odgovori[br].slika, slike[br])));
+    $('skriptaSlike').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (e) { poruka($('skriptaPoruka'), e.message, 'err'); }
+}
+function zatvoriSlike() { $('skriptaSlike').hidden = true; slikeZa = null; }
+$('skriptaSlikeZatvori').addEventListener('click', zatvoriSlike);
+
+function redSlike(sk, br, predlog, slika) {
+  const li = document.createElement('li');
+  li.className = 'stavka';
+  li.innerHTML = '<div class="ime"></div><div class="dugmad"></div>';
+  if (slika) li.prepend(Object.assign(document.createElement('img'), { src: slika.podaci, alt: predlog.opis }));
+  li.querySelector('.ime').append(`${br}. ${predlog.opis}`, Object.assign(document.createElement('small'), { textContent: sk.pitanja[br - 1] }));
+  // Predlog iz četa ima tačnu adresu slike; Claude iz aplikacije samo pojam za pretragu.
+  const trazi = Object.assign(document.createElement('a'), {
+    className: 'btn', textContent: predlog.url ? 'Otvori sliku' : 'Potraži', target: '_blank', rel: 'noopener',
+    href: predlog.url || `https://commons.wikimedia.org/w/index.php?search=${encodeURIComponent(predlog.pretraga)}&title=Special:MediaSearch&type=image`,
+  });
+  const dodaj = document.createElement('label');
+  dodaj.className = 'filebtn plava';
+  dodaj.append(slika ? 'Zameni' : 'Dodaj sliku', Object.assign(document.createElement('input'), { type: 'file', accept: 'image/jpeg,image/png,image/webp,image/gif' }));
+  dodaj.querySelector('input').addEventListener('change', async e => {
+    const fajl = e.target.files[0];
+    e.target.value = '';
+    if (!fajl) return;
+    try {
+      poruka($('skriptaPoruka'), 'Dodajem sliku…');
+      await sacuvajSliku(sk, br, await pripremiSliku(fajl));
+      poruka($('skriptaPoruka'), `Slika je dodata uz pitanje ${br}.`, 'ok');
+      prikaziSkripte();
+      otvoriSlike(sk);
+    } catch (greska) { poruka($('skriptaPoruka'), greska.message || String(greska), 'err'); }
+  });
+  li.querySelector('.dugmad').append(trazi, dodaj);
+  if (slika) {
+    const ukloni = Object.assign(document.createElement('button'), { type: 'button', className: 'btn crvena', textContent: 'Ukloni' });
+    ukloni.addEventListener('click', async () => {
+      try { await obrisiSliku(sk, br); prikaziSkripte(); otvoriSlike(sk); } catch (greska) { poruka($('skriptaPoruka'), greska.message, 'err'); }
+    });
+    li.querySelector('.dugmad').append(ukloni);
+  }
+  return li;
+}
+
+// Slika → JPEG (data URL) koji staje u jedan dokument baze: najviše 1200 px, smanjuje se dok ne bude ispod ~190 KB.
+async function pripremiSliku(fajl) {
+  let bitmapa;
+  try { bitmapa = await createImageBitmap(fajl); } catch { throw new Error('Ova slika ne može da se pročita. Probaj JPG ili PNG.'); }
+  let strana = Math.min(1200, Math.max(bitmapa.width, bitmapa.height));
+  for (let pokusaj = 0; pokusaj < 6; pokusaj++) {
+    const k = strana / Math.max(bitmapa.width, bitmapa.height);
+    const c = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(bitmapa.width * k)), height: Math.max(1, Math.round(bitmapa.height * k)) });
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(bitmapa, 0, 0, c.width, c.height);
+    for (const kvalitet of [0.85, 0.72, 0.6]) {
+      const podaci = c.toDataURL('image/jpeg', kvalitet);
+      if (podaci.length < 190000) return { podaci, sirina: c.width, visina: c.height };
+    }
+    strana = Math.round(strana * 0.75);
+  }
+  throw new Error('Slika je prevelika. Probaj manju.');
+}
+
+// ---------- 4. Špilovi ----------
 
 // Špilovi grupisani po predmetu (abecedno, „Bez predmeta“ na kraju); u grupi najnoviji prvi.
 function prikaziSpilove() {
@@ -738,7 +1100,8 @@ async function vratiIzTeksta(tekst) {
     prikaziSpilove();
     prikaziSkupove();
     if (dokument && !kontroler) prikaziPoglavlja();
-    const delovi = [n.spilova && `špilova: ${broj(n.spilova)}`, n.gradiva && `gradiva: ${broj(n.gradiva)}`, n.skupova && `skupova pitanja: ${broj(n.skupova)}`].filter(Boolean);
+    prikaziSkripte();
+    const delovi = [n.spilova && `špilova: ${broj(n.spilova)}`, n.gradiva && `gradiva: ${broj(n.gradiva)}`, n.skupova && `skupova pitanja: ${broj(n.skupova)}`, n.skripti && `skripti: ${broj(n.skripti)}`].filter(Boolean);
     poruka($('spiloviPoruka'), delovi.length ? `Vraćeno iz kopije: ${delovi.join(', ')}.` : 'Sve iz kopije već postoji ovde; ništa nije dodato.', 'ok');
   } catch (greska) { poruka($('spiloviPoruka'), greska.message, 'err'); }
 }
