@@ -3,6 +3,7 @@
 # skripta.pdf: 7 strana sa zaglavljem, podnožjem i brojem strane, sadržajem sa tačkicama, naslovima, rečima rastavljenim
 #              crticom i pasusom koji prelazi na sledeću stranu, i literaturom na kraju.
 # sken.pdf:    3 strane koje su samo slika (kao sken bez OCR-a).
+# pitanja.docx, pitanja.png: ispitna pitanja kao Word fajl i kao slika (pip install python-docx pillow).
 from pathlib import Path
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
@@ -71,4 +72,18 @@ for i in range(3):
         c.rect(70, V - 100 - j * 22, S - 140 - (j % 4) * 40, 8, fill=1, stroke=0)
     c.showPage()
 c.save()
-print('napravljeno:', *sorted(p.name for p in PRIMERI.glob('*.pdf')))
+import docx
+from PIL import Image, ImageDraw, ImageFont
+PITANJA = ['Šta je ćelija?', 'Koji su delovi ćelije i koja je uloga svakog?', 'Šta je fotosinteza?']
+d = docx.Document()
+d.add_heading('Ispitna pitanja iz biologije', 1)
+for i, p in enumerate(PITANJA, 1):
+    d.add_paragraph(f'{i}. {p}')
+d.save(PRIMERI / 'pitanja.docx')
+slika = Image.new('RGB', (900, 300), 'white')
+crtez = ImageDraw.Draw(slika)
+font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 28)
+for i, p in enumerate(PITANJA, 1):
+    crtez.text((40, 40 + (i - 1) * 70), f'{i}. {p}', fill='black', font=font)
+slika.save(PRIMERI / 'pitanja.png')
+print('napravljeno:', *sorted(p.name for p in PRIMERI.iterdir()))

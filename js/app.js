@@ -2,9 +2,10 @@
 // Aplikacija radi kao artifakt na claude.ai: Claude-a pita kroz mogućnost „sample“, špilove čuva u bazi artifakta („db“),
 // a fajlove daje kroz „downloads“. Otvorena bilo gde drugde (npr. GitHub Pages) samo upućuje na Claude.
 import { ocistiDokument, proveraOcr, podeliNaDelove, poglavlja } from './tekst.js';
-import { MODELI, model, karticeZaDeo, GreskaClaude } from './claude.js';
+import { MODELI, model, karticeZaDeo, izvuciPitanja, GreskaClaude } from './claude.js';
+import { procitajFajlove } from './fajlovi.js';
 import { novaKartica, oceni, redZaUcenje, opisRazmaka, OCENE } from './ucenje.js';
-import { povezi, ucitaj, sviSpilovi, nadji, predmeti, napraviSpil, izmeniPredmet, izmeniIzvor, svoGradivo, sacuvajGradivo, procitajGradivo, obrisiGradivo, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv } from './skladiste.js';
+import { povezi, ucitaj, sviSpilovi, nadji, predmeti, napraviSpil, izmeniPredmet, izmeniIzvor, sviSkupovi, nadjiSkup, sacuvajSkup, obrisiSkup, svoGradivo, sacuvajGradivo, procitajGradivo, obrisiGradivo, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv } from './skladiste.js';
 
 const $ = id => document.getElementById(id);
 const MAX_TOKENA_PO_DELU = 8000;   // jedan deo = jedan zahtev Claude-u; manji delovi = ujednačenije kartice
@@ -30,7 +31,7 @@ function otisak(tekst) {
 
 // ---------- Veza sa Claude-om ----------
 
-let sample = null, downloads = null, spremno = false;
+let sample = null, downloads = null, spremno = false, limitiSlika = null;   // limitiSlika: { maxCount, … } ili null
 
 async function pokreni() {
   const claude = window.claude;
@@ -51,7 +52,9 @@ async function pokreni() {
   }
   spremno = true;
   $('veza').hidden = true;
+  limitiSlika = sample ? (await sample.limits().catch(() => null))?.images || null : null;
   prikaziGradivo();
+  prikaziSkupove();
   $('preuzmiTekst').hidden = !downloads;
   if (!sample) poruka($('pdfPoruka'), 'Claude nije dostupan u ovom prikazu, pa se kartice ne mogu praviti. Učenje i uvoz CSV-a rade.', 'warn');
   prikaziSpilove();
@@ -154,15 +157,16 @@ function otvoriTekst(tekst, opis) {
   poruka($('pdfPoruka'), opis.upozorenje || 'Tekst je spreman za slanje.', opis.upozorenje ? 'warn' : 'ok');
   $('brStrana').textContent = broj(opis.brojStrana);
   $('ustedeno').textContent = `${opis.usteda}% manje od sirovog teksta`;
-  prikaziPoglavlja();
   $('izbaceno').hidden = !opis.izbaceno.length;
   $('izbaceno').textContent = opis.izbaceno.length
     ? `Izbačeno kao deo bez gradiva (ne šalje se): ${opis.izbaceno.map(d => `„${d.naslov}“ (oko ${broj(d.tokena)} tokena)`).join(', ')}.`
     : '';
-  nazivRucno = false;
-  predloziNaziv();
-  // Predmet: kao u poslednjem špilu iz ovog PDF-a, ako ga ima.
+  // Predmet: kao u poslednjem špilu iz ovog PDF-a, ako ga ima. Ispitna pitanja: skup istog predmeta, inače onaj koji
+  // je u ovoj poseti poslednji sačuvan ili izabran. Oboje pre poglavlja i naziva, jer od njih zavise.
   $('predmet').value = sviSpilovi().find(s => izIstogPdf(s, dokument))?.predmet || '';
+  izaberiSkup(sviSkupovi().find(sk => sk.predmet && sk.predmet === $('predmet').value)?.id || poslednjiSkup || '');
+  nazivRucno = false;
+  prikaziPoglavlja();
   $('pdfRezultat').hidden = false;
 }
 
@@ -222,10 +226,10 @@ function skratiSpisak(brojevi) {
 const izIstogPdf = (s, dok) => !!s.izvor && (s.izvor.pdf ? s.izvor.pdf === dok.pdf : s.izvor.otisak === dok.pdf);
 
 // Poglavlja ovog PDF-a koja su već u nekom špilu, i nedovršenom (njega nastavlja „Nastavi“). Kad se špil obriše,
-// njegova poglavlja se opet nude.
+// njegova poglavlja se opet nude. Špilovi iz ispitnih pitanja ne troše poglavlja.
 function iskoriscena(dok) {
   const sva = new Set();
-  for (const s of sviSpilovi().filter(s => izIstogPdf(s, dok))) {
+  for (const s of sviSpilovi().filter(s => izIstogPdf(s, dok) && !s.izvor.pitanja)) {
     for (const o of s.izvor.poglavlja || dok.poglavlja.map(p => p.otisak)) sva.add(o);
   }
   return sva;
@@ -234,7 +238,7 @@ function iskoriscena(dok) {
 // Spisak poglavlja sa kvadratićima. Već iskorišćena se ne prikazuju (osim na „Prikaži“); izabrana su sva prikazana.
 function prikaziPoglavlja() {
   if (!dokument) return;
-  const iskor = iskoriscena(dokument);
+  const iskor = izabraniSkup() ? new Set() : iskoriscena(dokument);   // za ispitna pitanja se pretražuje celo gradivo
   const vidljiva = [...dokument.poglavlja.keys()].filter(i => dokument.sveVidljivo || !iskor.has(dokument.poglavlja[i].otisak));
   dokument = izaberi({ ...dokument, iskoriscena: iskor }, new Set(vidljiva.filter(i => !iskor.has(dokument.poglavlja[i].otisak))));
   const skrivenih = dokument.poglavlja.filter(p => iskor.has(p.otisak)).length;
@@ -266,6 +270,8 @@ function predloziNaziv() {
   const izabrana = [...dokument.izabrana].sort((a, b) => a - b);
   const ceo = izabrana.length === dokument.poglavlja.length;
   const prvo = dokument.poglavlja[izabrana[0]]?.naslov;
+  const skup = izabraniSkup();
+  if (skup) { $('nazivSpila').value = `${dokument.ime}: ${skup.naziv}`; return; }
   $('nazivSpila').value = ceo || !prvo ? dokument.ime
     : `${dokument.ime}: ${prvo}${izabrana.length > 1 ? ` i još ${broj(izabrana.length - 1)}` : ''}`;
 }
@@ -330,9 +336,12 @@ function osveziDugme() {
 $('napravi').addEventListener('click', () => {
   if (!dokument?.delovi.length || kontroler) return;
   const dok = dokument;
+  const skup = izabraniSkup();
   const izvor = {
     pdf: dok.pdf, poglavlja: [...dok.izabrana].map(i => dok.poglavlja[i].otisak),
     otisak: dok.otisak, delova: dok.delovi.length, gotovo: 0, gustina: $('gustina').value,
+    // Kopija pitanja: nastavak radi i ako se skup posle izmeni ili obriše. pokrivena: brojevi pitanja sa karticama.
+    pitanja: skup ? { naziv: skup.naziv, lista: skup.pitanja, pokrivena: [] } : null,
   };
   const { spil, upis } = napraviSpil($('nazivSpila').value.trim() || dok.ime, { predmet: $('predmet').value.trim(), izvor });
   upis.catch(e => poruka($('spiloviPoruka'), e.message, 'err'));
@@ -362,14 +371,18 @@ async function napravi(dok, spil) {
   const m = model(izborModela.value);
   // napravljeno: u ovom prolazu (za poruku o napretku); zamena: neki deo nije napravio izabrani model
   let napravljeno = 0, prekid = null, zamena = false;
+  let pokrivena = spil.izvor.pitanja?.pokrivena || [];
   const obrisan = () => !nadji(spil.id) && `Špil „${spil.naziv}“ je obrisan, pa je pravljenje prekinuto.`;
   for (let i = spil.izvor.gotovo; i < dok.delovi.length; i++) {
     if ((prekid = obrisan())) break;
     poruka($('pravljenjePoruka'), `Claude pravi kartice: deo ${broj(i + 1)} od ${broj(dok.delovi.length)}${napravljeno ? `, do sada ${kartica(napravljeno)}` : ''}…`);
     let nove = [];
     try {
-      const rez = await karticeZaDeo(sample, { modelId: m.id, gustina: spil.izvor.gustina, deo: dok.delovi[i], izvor: dok.ime, signal: kontroler.signal });
-      nove = rez.kartice.map(k => novaKartica(k.pitanje, k.odgovor));
+      const rez = await karticeZaDeo(sample, { modelId: m.id, gustina: spil.izvor.gustina, deo: dok.delovi[i], izvor: dok.ime,
+        pitanja: spil.izvor.pitanja?.lista, signal: kontroler.signal });
+      // Sa ispitnim pitanjima kartice idu redom pitanja.
+      nove = [...rez.kartice].sort((a, b) => (a.br || 0) - (b.br || 0)).map(k => novaKartica(k.pitanje, k.odgovor));
+      pokrivena = [...new Set([...pokrivena, ...rez.kartice.map(k => k.br).filter(Boolean)])].sort((a, b) => a - b);
       zamena ||= !rez.izabraniModel;
     } catch (e) {
       if (!(e instanceof GreskaClaude) || e.kraj) { prekid = e.message; break; }
@@ -377,7 +390,8 @@ async function napravi(dok, spil) {
     }
     if ((prekid = obrisan())) break;
     try {
-      await Promise.all([dodajKartice(spil, nove), izmeniIzvor(spil, { ...spil.izvor, gotovo: i + 1 })]);
+      const pitanja = spil.izvor.pitanja && { ...spil.izvor.pitanja, pokrivena };
+      await Promise.all([dodajKartice(spil, nove), izmeniIzvor(spil, { ...spil.izvor, gotovo: i + 1, pitanja })]);
     } catch (e) { prekid = e.message; break; }
     napravljeno += nove.length;
     napredak.value = i + 1;
@@ -392,18 +406,147 @@ async function napravi(dok, spil) {
   prikaziSpilove();
   prikaziPoglavlja();   // poglavlja ovog špila su sada iskorišćena (ili opet slobodna, ako je špil obrisan)
   osveziDugme();
+  // Ispitna pitanja bez ijedne kartice, kad je prođeno celo izabrano gradivo.
+  const lista = spil.izvor.pitanja?.lista || [];
+  const bez = ostalo ? [] : lista.map((_, i) => i + 1).filter(br => !pokrivena.includes(br));
   const sazetak = (spil.kartice.length ? `U špilu „${spil.naziv}“: ${kartica(spil.kartice.length)}.` : 'Nije napravljena nijedna kartica.')
+    + (lista.length && spil.kartice.length ? ` Pokriveno ispitnih pitanja: ${broj(lista.length - bez.length)} od ${broj(lista.length)}.` : '')
+    + (bez.length && bez.length < lista.length ? ` Odgovor nije nađen u izabranom gradivu za ${bez.length === 1 ? 'pitanje' : 'pitanja'} ${bez.join(', ')}.` : '')
     + (zamena ? ` ${m.ime} nije bio dostupan za sve delove, pa je deo kartica napravio drugi Claude model istog nivoa.` : '');
   if (prekid) {
     const dalje = nadji(spil.id) && ostalo ? ` Ostalo je još ${deo(spil.izvor.delova - spil.izvor.gotovo)}: kasnije ponovo izaberi isti PDF i klikni „Nastavi“.` : '';
     poruka($('pravljenjePoruka'), `${prekid} ${sazetak}${dalje}`, 'err');
   } else if (preskoceni.length) poruka($('pravljenjePoruka'), `Gotovo. ${sazetak} Preskočeno: ${preskoceni.join(' ')}`, spil.kartice.length ? 'warn' : 'err');
-  else poruka($('pravljenjePoruka'), `Gotovo. ${sazetak}`, 'ok');
+  else poruka($('pravljenjePoruka'), `Gotovo. ${sazetak}`, bez.length ? 'warn' : 'ok');
 }
 
 $('otkazi').addEventListener('click', () => kontroler?.abort());
 
-// ---------- 2. Špilovi ----------
+// ---------- 2. Ispitna pitanja ----------
+
+const izabraniSkup = () => nadjiSkup($('izborSkupa').value) || null;
+let poslednjiSkup = null;   // id skupa poslednje sačuvanog ili izabranog u ovoj poseti
+
+// Izbor u koraku 1: „celo gradivo“ ili skup ispitnih pitanja. Bez skupa se bira gustina, sa skupom ne.
+function osveziIzborSkupa() {
+  const bio = $('izborSkupa').value;
+  $('izborSkupa').replaceChildren(new Option('Celog izabranog gradiva', ''),
+    ...sviSkupovi().map(sk => new Option(`Ispitnih pitanja: ${sk.naziv} (${broj(sk.pitanja.length)})`, sk.id)));
+  $('izborSkupa').value = nadjiSkup(bio) ? bio : '';
+  $('gustinaPolje').hidden = !!izabraniSkup();
+}
+// Izbor skupa; prazan predmet špila preuzima predmet skupa.
+function izaberiSkup(id) {
+  $('izborSkupa').value = nadjiSkup(id) ? id : '';
+  $('gustinaPolje').hidden = !!izabraniSkup();
+  if (!$('predmet').value.trim() && izabraniSkup()?.predmet) $('predmet').value = izabraniSkup().predmet;
+}
+$('izborSkupa').addEventListener('change', () => {
+  poslednjiSkup = $('izborSkupa').value || null;
+  izaberiSkup($('izborSkupa').value);
+  prikaziPoglavlja();   // sa pitanjima se nude i već iskorišćena poglavlja
+});
+
+function prikaziSkupove() {
+  osveziIzborSkupa();
+  $('skupoviLista').replaceChildren(...sviSkupovi().map(sk => {
+    const li = document.createElement('li');
+    li.className = 'stavka';
+    li.innerHTML = '<div class="ime"></div><div class="dugmad"></div>';
+    li.querySelector('.ime').append(sk.naziv, Object.assign(document.createElement('small'), {
+      textContent: `${sk.predmet ? sk.predmet + ', ' : ''}${broj(sk.pitanja.length)} ${sk.pitanja.length % 10 === 1 && sk.pitanja.length % 100 !== 11 ? 'pitanje' : 'pitanja'}`,
+    }));
+    const dugme = (tekst, boja, radnja) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', className: `btn ${boja}`, textContent: tekst });
+      b.addEventListener('click', () => radnja(b));
+      li.querySelector('.dugmad').append(b);
+    };
+    dugme('Pitanja', 'ljubicasta', () => otvoriSkup(sk));
+    dugme('Obriši', 'crvena', b => {
+      if (!b.dataset.potvrda) {
+        b.dataset.potvrda = '1';
+        b.textContent = 'Sigurno obriši?';
+        setTimeout(() => { if (b.isConnected) { delete b.dataset.potvrda; b.textContent = 'Obriši'; } }, 4000);
+        return;
+      }
+      if (skupUIzmeni === sk.id) zatvoriSkup();
+      obrisiSkup(sk.id).catch(e => poruka($('pitanjaPoruka'), e.message, 'err'));
+      prikaziSkupove();
+      prikaziPoglavlja();
+    });
+    return li;
+  }));
+}
+
+// Pregled i ispravka pitanja pre čuvanja: jedno pitanje po redu.
+let skupUIzmeni = null;   // id skupa koji se menja, ili null za nov
+function otvoriSkup({ id = null, naziv = '', predmet = '', pitanja = [] }) {
+  skupUIzmeni = id;
+  $('skupNaziv').value = naziv;
+  $('skupPredmet').value = predmet;
+  $('skupPitanja').value = pitanja.join('\n');
+  brojPitanja();
+  $('skupIzmena').hidden = false;
+  $('skupPitanja').focus();
+}
+function zatvoriSkup() { $('skupIzmena').hidden = true; skupUIzmeni = null; }
+// Redovi → pitanja, bez rednih brojeva i oznaka na početku (1. / 1) / - / •).
+const pitanjaIzPolja = () => $('skupPitanja').value.split('\n')
+  .map(r => r.replace(/^\s*(?:\d{1,3}\s*[.)]|[-–•*])\s*/, '').trim()).filter(Boolean);
+function brojPitanja() {
+  const n = pitanjaIzPolja().length;
+  $('skupBroj').textContent = n ? `${broj(n)} ${n % 10 === 1 && n % 100 !== 11 ? 'pitanje' : 'pitanja'}` : '';
+}
+$('skupPitanja').addEventListener('input', brojPitanja);
+$('skupOdustani').addEventListener('click', zatvoriSkup);
+$('pitanjaRucno').addEventListener('click', () => { poruka($('pitanjaPoruka'), ''); otvoriSkup({ predmet: $('predmet').value.trim() }); });
+
+$('skupSacuvaj').addEventListener('click', async () => {
+  const pitanja = pitanjaIzPolja();
+  if (!pitanja.length) { poruka($('pitanjaPoruka'), 'Upiši bar jedno pitanje.', 'err'); return; }
+  const stari = nadjiSkup(skupUIzmeni);
+  $('skupSacuvaj').disabled = true;
+  try {
+    const skup = await sacuvajSkup({ ...(stari || {}), naziv: $('skupNaziv').value.trim() || 'Ispitna pitanja', predmet: $('skupPredmet').value.trim(), pitanja });
+    zatvoriSkup();
+    poslednjiSkup = skup.id;
+    prikaziSkupove();
+    prikaziSpilove();   // predlog predmeta
+    if (dokument && !kontroler) { izaberiSkup(skup.id); prikaziPoglavlja(); }
+    poruka($('pitanjaPoruka'), `Sačuvano: „${skup.naziv}“. Kartice će se praviti iz ovih pitanja; to se menja u koraku 1, u polju „Kartice iz“.`, 'ok');
+  } catch (e) { poruka($('pitanjaPoruka'), e.message, 'err'); }
+  $('skupSacuvaj').disabled = false;
+});
+
+// Fajl(ovi) → tekst i/ili slike → Claude izvlači spisak pitanja → pregled pre čuvanja.
+$('pitanjaFajl').addEventListener('change', async e => {
+  const fajlovi = [...e.target.files];
+  e.target.value = '';
+  if (!fajlovi.length) return;
+  if (!sample) { poruka($('pitanjaPoruka'), 'Claude nije dostupan u ovom prikazu. Pitanja možeš da upišeš ručno.', 'err'); return; }
+  zatvoriSkup();
+  poruka($('pitanjaPoruka'), 'Čitam fajl…');
+  try {
+    const { tekst, slike } = await procitajFajlove(fajlovi);
+    if (!tekst && !slike.length) throw new Error('U fajlu nema teksta.');
+    if (slike.length && !limitiSlika) throw new Error('Slike ne mogu da se pošalju Claude-u u ovom prikazu. Otvori aplikaciju na claude.ai ili prepiši pitanja ručno.');
+    // Slike idu u grupama koliko Claude prima odjednom; tekst ide uz prvu grupu.
+    const grupe = [];
+    for (let i = 0; i < slike.length; i += limitiSlika?.maxCount || 1) grupe.push(slike.slice(i, i + (limitiSlika?.maxCount || 1)));
+    const pitanja = [];
+    for (const [n, grupa] of (grupe.length ? grupe : [[]]).entries()) {
+      poruka($('pitanjaPoruka'), slike.length ? `Claude čita pitanja sa slika${grupe.length > 1 ? ` (${n + 1} od ${grupe.length})` : ''}…` : 'Claude izdvaja pitanja…');
+      pitanja.push(...await izvuciPitanja(sample, { modelId: izborModela.value, tekst: n ? '' : tekst, slike: grupa }));
+    }
+    if (!pitanja.length) throw new Error('Claude nije pronašao nijedno pitanje u fajlu.');
+    otvoriSkup({ naziv: fajlovi[0].name.replace(/\.[^.]+$/, ''), predmet: $('predmet').value.trim(), pitanja });
+    poruka($('pitanjaPoruka'), `Pronađeno ${broj(pitanja.length)} ${pitanja.length % 10 === 1 && pitanja.length % 100 !== 11 ? 'pitanje' : 'pitanja'}. Proveri ih, ispravi ako treba i sačuvaj.`, 'ok');
+  } catch (greska) {
+    poruka($('pitanjaPoruka'), greska.message || String(greska), 'err');
+  }
+});
+
+// ---------- 3. Špilovi ----------
 
 // Špilovi grupisani po predmetu (abecedno, „Bez predmeta“ na kraju); u grupi najnoviji prvi.
 function prikaziSpilove() {
@@ -436,7 +579,7 @@ function redSpila(s) {
   li.innerHTML = '<div class="ime"></div><div class="dugmad"></div>';
   const nedovrseno = s.izvor && s.izvor.gotovo < s.izvor.delova ? `, napravljeno iz ${broj(s.izvor.gotovo)} od ${odDelova(s.izvor.delova)} PDF-a` : '';
   li.querySelector('.ime').append(s.naziv, Object.assign(document.createElement('small'), {
-    textContent: `${kartica(s.kartice.length)}, za ponavljanje sada: ${broj(danas)}${nedovrseno}`,
+    textContent: `${kartica(s.kartice.length)}, za ponavljanje sada: ${broj(danas)}${nedovrseno}${s.izvor?.pitanja ? `, iz ispitnih pitanja „${s.izvor.pitanja.naziv}“` : ''}`,
   }));
   const dugme = (tekst, boja, radnja, iskljuceno = false) => {
     const b = Object.assign(document.createElement('button'), { type: 'button', className: `btn ${boja}`, textContent: tekst, disabled: iskljuceno });

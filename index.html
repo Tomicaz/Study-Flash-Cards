@@ -83,7 +83,10 @@
         <ul class="poglavlja" id="poglavlja"></ul>
       </div>
       <div class="red" style="margin-top:12px">
-        <label class="f">Koliko kartica
+        <label class="f">Kartice iz
+          <select id="izborSkupa"></select>
+        </label>
+        <label class="f" id="gustinaPolje">Koliko kartica
           <select id="gustina">
             <option value="malo">Malo: samo najvažnije</option>
             <option value="srednje" selected>Srednje: svi važni pojmovi</option>
@@ -117,8 +120,38 @@
     <button type="button" class="btn crvena" id="otkazi" style="margin-top:8px" hidden>Otkaži pravljenje</button>
   </section>
 
+  <section class="card" id="ispitna" data-boja="ljubicasta">
+    <h2><span class="step">2</span>Ispitna pitanja <small class="note" style="font-weight:500">(nije obavezno)</small></h2>
+    <p class="note">Ako znaš pitanja koja će biti na ispitu, dodaj ih: kartice se onda prave samo za njih, a odgovori se traže isključivo u gradivu. Dugi odgovori se dele na više kartica. Bez ispitnih pitanja kartice se prave iz celog izabranog gradiva.</p>
+    <ul class="spilovi" id="skupoviLista"></ul>
+    <div class="red" style="margin-top:12px">
+      <label class="filebtn ljubicasta">Dodaj iz fajla<input type="file" id="pitanjaFajl" multiple accept=".pdf,.docx,.doc,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*"></label>
+      <button type="button" class="btn" id="pitanjaRucno">Upiši ručno</button>
+    </div>
+    <p class="note">PDF, Word (.docx), tekst (.txt) ili slike (fotografija, sken; može više odjednom). Sa slika i skeniranog PDF-a pitanja čita Claude.</p>
+    <div id="pitanjaPoruka" class="msg" hidden></div>
+    <div id="skupIzmena" hidden>
+      <div class="red">
+        <label class="f">Naziv
+          <input type="text" id="skupNaziv" autocomplete="off" placeholder="npr. Ispitna pitanja, jun">
+        </label>
+        <label class="f">Predmet
+          <input type="text" id="skupPredmet" list="predmetiLista" autocomplete="off" placeholder="npr. Biologija">
+        </label>
+      </div>
+      <label class="f" style="margin-top:12px">Pitanja, jedno po redu
+        <textarea id="skupPitanja" rows="12" spellcheck="false"></textarea>
+      </label>
+      <div class="red" style="margin-top:12px">
+        <button type="button" class="btn ljubicasta" id="skupSacuvaj">Sačuvaj pitanja</button>
+        <button type="button" class="btn" id="skupOdustani">Odustani</button>
+        <span class="note" id="skupBroj" style="margin:0"></span>
+      </div>
+    </div>
+  </section>
+
   <section class="card" data-boja="zelena">
-    <h2><span class="step">2</span>Špilovi</h2>
+    <h2><span class="step">3</span>Špilovi</h2>
     <ul class="spilovi" id="spilovi"></ul>
     <div class="red" style="margin-top:12px">
       <label class="filebtn">Uvezi CSV<input type="file" id="uvozCsv" accept=".csv,.tsv,.txt,text/csv"></label>
