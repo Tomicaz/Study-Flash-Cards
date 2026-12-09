@@ -38,15 +38,17 @@ const LAZNI_CLAUDE = `(() => {
   const spoji = (a, b) => { const r = { ...a }; for (const [k, v] of Object.entries(b)) r[k] = objekat(v) && objekat(r[k]) ? spoji(r[k], v) : v; return r; };
   const snimak = (path, d) => ({ id: path.split('/').pop(), exists: !!d, data: () => d && structuredClone(d), metadata: { fromCache: false, hasPendingWrites: false } });
   // window.__gost: posetilac bez prava pisanja (Viewer); platforma mu ne kaže pravo (can → null), upis se odbija.
-  const provera = () => {
+  // Kao pravilo prave baze: deljeno/ piše samo vlasnik (gost i nije vlasnik).
+  const provera = path => {
     if (window.__gost) throw { code: 'invalid_argument', message: 'bez prava pisanja' };
+    if (window.__clan && path.startsWith('deljeno/')) throw { code: 'invalid_argument', message: 'deljeno piše samo vlasnik' };
     if (window.__dbGreska) throw { code: window.__dbGreska, message: window.__dbGreska };
   };
   const doc = path => ({ path, id: path.split('/').pop(),
     get: async () => { await pauza(); return snimak(path, docs[path]); },
-    set: async d => { await pauza(); provera(); docs[path] = structuredClone(d); sacuvaj(); },
-    update: async d => { await pauza(); provera(); if (!docs[path]) throw { code: 'invalid_argument', message: 'nema dokumenta ' + path }; docs[path] = spoji(docs[path], structuredClone(d)); sacuvaj(); },
-    delete: async () => { await pauza(); delete docs[path]; sacuvaj(); },
+    set: async d => { await pauza(); provera(path); docs[path] = structuredClone(d); sacuvaj(); },
+    update: async d => { await pauza(); provera(path); if (!docs[path]) throw { code: 'invalid_argument', message: 'nema dokumenta ' + path }; docs[path] = spoji(docs[path], structuredClone(d)); sacuvaj(); },
+    delete: async () => { await pauza(); provera(path); delete docs[path]; sacuvaj(); },
     collection: sub => kolekcija(path + '/' + sub) });
   const kolekcija = path => ({ path,
     doc: id => doc(path + '/' + id),
@@ -72,17 +74,24 @@ const LAZNI_CLAUDE = `(() => {
     return { status: 'saved' };
   } };
   // window.__bezPreuzimanja: prikaz u kom preuzimanje fajlova nije dozvoljeno (use('downloads') → null).
-  const mogucnosti = { db: { doc, collection: kolekcija }, user: { id: async () => 'korisnik1', can: async ime => ime === 'data.write' ? (window.__gost ? null : true) : false }, sample, downloads };
+  const mogucnosti = { db: { doc, collection: kolekcija }, // window.__clan: drugi korisnik koji sme da upisuje u svoj deo (npr. Editor), ali nije vlasnik.
+    user: {
+      id: async () => window.__gost ? 'gost1' : window.__clan ? 'clan1' : 'korisnik1',
+      isOwner: async () => !window.__gost && !window.__clan,
+      can: async ime => ime === 'data.write' ? (window.__gost ? null : true) : false,
+    }, sample, downloads };
   window.claude = { use: async ime => { await new Promise(r => setTimeout(r, 5)); return ime === 'downloads' && window.__bezPreuzimanja ? null : mogucnosti[ime] ?? null; } };
 })();`;
 
 // claude(prompt, n) → { odgovor } | { greska }, može i da čeka. opcije.maxTokena: manji delovi teksta (više poziva iz
 // iste male skripte); opcije.pre: kod pre učitavanja strane; opcije.bezClaudea: strana otvorena van Claude-a.
-async function novaStrana(claude = uspeh(3), { maxTokena, pre, bezClaudea, znakovaPoDokumentu } = {}) {
+// opcije.baza: početni sadržaj lažne baze artifakta (samo pri prvom otvaranju; posle ponovnog učitavanja ostaje njen).
+async function novaStrana(claude = uspeh(3), { maxTokena, pre, bezClaudea, znakovaPoDokumentu, baza: pocetna } = {}) {
   const kontekst = await browser.newContext();
   const strana = await kontekst.newPage();
   const pitanja = [], opcije = [];
   await strana.exposeFunction('__pitajClaude', async (prompt, o) => { pitanja.push(prompt); opcije.push(o); return claude(prompt, pitanja.length); });
+  if (pocetna) await strana.addInitScript(`if (!sessionStorage.getItem('__pocetna')) { sessionStorage.setItem('__pocetna', '1'); localStorage.setItem('__baza', ${JSON.stringify(JSON.stringify(pocetna))}); }`);
   if (!bezClaudea) await strana.addInitScript(LAZNI_CLAUDE);
   if (pre) await strana.addInitScript(pre);
   if (znakovaPoDokumentu) await strana.route('**/js/skladiste.js', async route => {
@@ -771,7 +780,7 @@ test('gost bez prava pisanja: sve radi i čuva se u njegovom browseru, baza vlas
   assert.match(await strana.textContent('#cuvanjeNapomena'), /samo u ovom browseru/);
   await spremiPdf(strana);
   await strana.waitForSelector('#gradivoPoruka.ok');
-  assert.equal(await strana.textContent('#gdeGradivo'), 'samo u ovom browseru');
+  assert.match(await strana.textContent('#gradivoNapomena'), /samo u ovom browseru/);
   await strana.fill('#predmet', 'Istorija');
   await strana.click('#napravi');
   await strana.waitForSelector('#pravljenjePoruka.ok');
@@ -851,4 +860,95 @@ test('rezervna kopija: sve (špilovi sa napretkom, gradivo, pitanja, predmeti) p
   await drugi.strana.waitForFunction(() => document.querySelector('#spiloviPoruka').textContent.startsWith('Sve iz kopije'));
   assert.deepEqual([...greske, ...drugi.greske], []);
   await drugi.kontekst.close();
+});
+
+// ---------- Deljenje: vlasnikovo vide svi, tuđe samo njegov vlasnik ----------
+
+test('vlasnikovo gradivo, pitanja i špilovi (bez napretka) vide se kod gosta; gost dodaje sebi, a njegovo ostaje njegovo', async () => {
+  const v = await novaStrana(claudeZaPitanja);
+  assert.equal(await v.strana.isHidden('#vlasnikNapomena'), false);
+  assert.match(await v.strana.textContent('#gradivoNapomena'), /vide ga svi kojima podeliš/);
+  await spremiPdf(v.strana);
+  await v.strana.waitForSelector('#gradivoPoruka.ok');
+  await v.strana.click('#pitanjaRucno');
+  await v.strana.fill('#skupNaziv', 'Jun');
+  await v.strana.fill('#skupPredmet', 'Biologija');
+  await v.strana.fill('#skupPitanja', IZVUCENA.join('\n'));
+  await v.strana.click('#skupSacuvaj');
+  await v.strana.waitForSelector('#skupIzmena', { state: 'hidden' });
+  await v.strana.click('#napravi');
+  await v.strana.waitForSelector('#pravljenjePoruka.warn');
+  await v.strana.click('.spil button:has-text("Uči")');   // vlasnikov napredak ne ide gostima
+  await v.strana.keyboard.press('Space');
+  await v.strana.keyboard.press('4');
+  await v.strana.click('#zavrsiUcenje');
+  await v.strana.waitForTimeout(2200);   // ogledalo špila se upisuje sa zakašnjenjem
+  const b = await baza(v.strana);
+  assert.ok(Object.keys(b).some(p => p.startsWith('deljeno/gradivo/knjige/')));
+  assert.ok(Object.keys(b).some(p => p.startsWith('deljeno/ispitna/skupovi/')));
+  const ogledalo = Object.keys(b).filter(p => /^deljeno\/spilovi\/spisak\/[^/]+\/kartice\//.test(p));
+  assert.equal(ogledalo.length, 1);
+  assert.ok(Object.values(b[ogledalo[0]].kartice).every(k => k.ef === undefined && k.ponavljanja === undefined));
+  await v.kontekst.close();
+
+  // Gost: vidi vlasnikovo, ne može da ga briše; sve svoje čuva u svom browseru.
+  const g = await novaStrana(claudeZaPitanja, { pre: 'window.__gost = true', baza: b });
+  assert.equal(await g.strana.isHidden('#vlasnikNapomena'), true);
+  assert.match(await g.strana.textContent('#gradivoLista'), /skripta.*od vlasnika aplikacije/);
+  assert.equal(await g.strana.locator('#gradivoLista button:has-text("Obriši")').count(), 0);
+  assert.match(await g.strana.textContent('#skupoviLista'), /Jun\s*Biologija, 3 pitanja, od vlasnika aplikacije/);
+  assert.equal(await g.strana.locator('#skupoviLista button:has-text("Obriši")').count(), 0);
+  assert.match(await g.strana.textContent('#odVlasnikaLista'), /skripta: Jun\s*Biologija, 4 kartice, ispitna pitanja „Jun“/);
+  assert.match(await g.strana.textContent('#spilovi'), /Još nema špilova/);
+
+  await g.strana.click('#odVlasnikaLista button:has-text("Dodaj sebi")');
+  await g.strana.waitForSelector('#spiloviPoruka.ok');
+  assert.equal(await g.strana.textContent('#spiloviPoruka'), 'Dodato u tvoje špilove: 4 kartice iz „skripta: Jun“.');
+  assert.equal(await g.strana.textContent('#odVlasnikaLista button'), 'Dodato');
+  assert.match(await g.strana.textContent('#spilovi'), /skripta: Jun\s*4 kartice, za ponavljanje sada: 4/);   // svoj napredak, od nule
+  assert.equal(await g.strana.locator('#spilovi .spil button:has-text("Pitanja i odgovori (PDF)")').count(), 1);
+
+  // Gost otvara vlasnikovo gradivo i pravi svoj špil; njegov skup pitanja je samo njegov.
+  await g.strana.click('#gradivoLista button:has-text("Otvori")');
+  await g.strana.waitForSelector('#pdfRezultat:not([hidden])');
+  await g.strana.selectOption('#izborSkupa', '');
+  await g.strana.fill('#nazivSpila', 'moj špil');
+  await g.strana.click('#napravi');
+  await g.strana.waitForSelector('#pravljenjePoruka.ok');
+  await g.strana.click('#skupoviLista button:has-text("Pitanja")');
+  await g.strana.fill('#skupNaziv', 'Moja pitanja');
+  await g.strana.click('#skupSacuvaj');
+  await g.strana.waitForSelector('#skupIzmena', { state: 'hidden' });
+  assert.equal(await g.strana.locator('#skupoviLista > li').count(), 2);   // vlasnikov ostaje, gostov je nov
+  assert.deepEqual(await baza(g.strana), b);   // ništa gostovo nije u bazi artifakta
+  await g.strana.reload();
+  await g.strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.match(await g.strana.textContent('#spilovi'), /moj špil/);
+  assert.match(await g.strana.textContent('#skupoviLista'), /Moja pitanja/);
+  assert.deepEqual([...g.greske], []);
+  await g.kontekst.close();
+});
+
+test('vlasnikovo pre deljenja (u privatnom delu) prelazi u deljeni; obrisan špil briše i ogledalo', async () => {
+  // Stara baza: gradivo i pitanja u vlasnikovom privatnom delu.
+  const stara = {
+    'data/users/korisnik1/gradivo/knjige/abc': { ime: 'stara', brojStrana: 1, usteda: 0, upozorenje: '', izbaceno: [], sacuvano: 1, delova: 1 },
+    'data/users/korisnik1/gradivo/knjige/abc/tekst/0': { tekst: '## Naslov\nTekst.' },
+    'data/users/korisnik1/ispitna/skupovi/s1': { naziv: 'Stara pitanja', predmet: '', dodato: 1, pitanja: ['Šta?'] },
+  };
+  const { strana, greske, kontekst } = await novaStrana(uspeh(1), { baza: stara });
+  await strana.waitForTimeout(200);
+  const b = Object.keys(await baza(strana)).sort();
+  assert.deepEqual(b, ['deljeno/gradivo/knjige/abc', 'deljeno/gradivo/knjige/abc/tekst/0', 'deljeno/ispitna/skupovi/s1']);
+  assert.match(await strana.textContent('#gradivoLista'), /stara/);
+  await strana.setInputFiles('#uvozCsv', { name: 'reci.csv', mimeType: 'text/csv', buffer: Buffer.from('pas;dog\n') });
+  await strana.waitForSelector('#spiloviPoruka.ok');
+  await strana.waitForTimeout(2000);
+  assert.ok(Object.keys(await baza(strana)).some(p => p.startsWith('deljeno/spilovi/spisak/')));
+  await strana.click('.spil button:has-text("Obriši")');
+  await strana.click('.spil button:has-text("Sigurno obriši?")');
+  await strana.waitForTimeout(300);
+  assert.deepEqual(Object.keys(await baza(strana)).filter(p => p.startsWith('deljeno/spilovi/')), []);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
 });
