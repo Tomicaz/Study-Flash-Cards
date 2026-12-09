@@ -68,7 +68,7 @@ const LAZNI_CLAUDE = `(() => {
   sample.limits = async () => ({ maxPromptBytes: 262144, images: { maxCount: 2, maxInputBytes: 2e7, mediaTypes: ['image/jpeg', 'image/png'] } });
   window.__preuzeto = [];
   const downloads = { save: async ({ filename, data }) => {
-    window.__preuzeto.push({ filename, tekst: typeof data === 'string' ? data : await data.text() });
+    window.__preuzeto.push({ filename, tekst: typeof data === 'string' ? data : await data.text(), blob: typeof data === 'string' ? null : data });
     return { status: 'saved' };
   } };
   // window.__bezPreuzimanja: prikaz u kom preuzimanje fajlova nije dozvoljeno (use('downloads') → null).
@@ -586,8 +586,16 @@ test('gradivo: sređen tekst se čuva pri učitavanju PDF-a i otvara sa spiska, 
 
 const IZVUCENA = ['Šta je ćelija?', 'Koji su delovi ćelije i koja je uloga svakog?', 'Šta je fotosinteza?'];
 // Claude: izvlačenje pitanja vraća IZVUCENA; pravljenje kartica vraća kartice za pitanja 1 i 2 (3 nema odgovor).
-const claudeZaPitanja = prompt => /<ispitna_pitanja>/.test(prompt)
-  ? { odgovor: { kartice: [
+// Pravljenje: kartice i celi odgovori za pitanja 1 i 2; dopuna (pitanje 3, nema ga u gradivu) iz „opšteg znanja“.
+const claudeZaPitanja = prompt => /<ispitna_pitanja_bez_odgovora>/.test(prompt)
+  ? { odgovor: {
+      odgovori: [{ br: 3, odgovor: 'Fotosinteza je proces u kom biljke prave glukozu.\n\nOdvija se u hloroplastima.' }],
+      kartice: [{ br: 3, pitanje: 'Šta je fotosinteza?', odgovor: 'Proces pravljenja glukoze pomoću svetlosti.' }, { br: 1, pitanje: 'Nije traženo?', odgovor: 'Odbacuje se.' }],
+    } }
+  : /<ispitna_pitanja>/.test(prompt)
+  ? { odgovor: {
+    odgovori: [{ br: 1, odgovor: 'Ćelija je osnovna jedinica građe i funkcije svih živih bića.' }, { br: 2, odgovor: 'Jedro sadrži DNK.\nMitohondrije su mesto ćelijskog disanja.' }],
+    kartice: [
       { br: 2, pitanje: 'Šta sadrži jedro?', odgovor: 'DNK' },
       { br: 1, pitanje: 'Šta je ćelija?', odgovor: 'Osnovna jedinica građe i funkcije živih bića.' },
       { br: 2, pitanje: 'Šta rade mitohondrije?', odgovor: 'Ćelijsko disanje.' },
@@ -671,17 +679,49 @@ test('kartice iz ispitnih pitanja: odgovori iz gradiva, redom pitanja, prijava p
   const pre = pitanja.length;
   await strana.click('#napravi');
   await strana.waitForSelector('#pravljenjePoruka.warn');
+  assert.equal(pitanja.length, pre + 2);   // jedan deo gradiva + dopuna
   const p = pitanja[pre];
+  assert.match(pitanja[pre + 1], /<ispitna_pitanja_bez_odgovora>\n3\. Šta je fotosinteza\?\n<\/ispitna_pitanja_bez_odgovora>/);
+  assert.match(pitanja[pre + 1], /odgovaraš iz svog znanja/);
   assert.match(p, /<ispitna_pitanja>\n1\. Šta je ćelija\?\n2\. Koji su delovi ćelije i koja je uloga svakog\?\n3\. Šta je fotosinteza\?\n<\/ispitna_pitanja>/);
   assert.match(p, /isključivo iz ovog teksta/);
   assert.match(p, /podeli ga na više kartica/);
   assert.match(p, /<tekst>\n## /);
+  assert.match(p, /"odgovori": \[\{"br": 1, "odgovor": "…"\}\]/);
   assert.equal(await strana.textContent('#pravljenjePoruka'),
-    'Gotovo. U špilu „skripta: Jun“: 3 kartice. Pokriveno ispitnih pitanja: 2 od 3. Odgovor nije nađen u izabranom gradivu za pitanje 3.');
+    'Gotovo. U špilu „skripta: Jun“: 4 kartice. Odgovoreno ispitnih pitanja: 3 od 3. Za pitanje 3 odgovor nije nađen u gradivu, pa ga je napisao Claude iz svog znanja; te kartice su označene, proveri ih.');
   await strana.click('.spil:has-text("skripta: Jun") button:has-text("Kartice")');
   const k = await strana.locator('#izmenaLista textarea').evaluateAll(t => t.filter((_, i) => i % 2 === 0).map(x => x.value));
-  assert.deepEqual(k, ['Šta je ćelija?', 'Šta sadrži jedro?', 'Šta rade mitohondrije?']);   // redom pitanja, bez „van spiska“
+  assert.deepEqual(k, ['Šta je ćelija?', 'Šta sadrži jedro?', 'Šta rade mitohondrije?', 'Šta je fotosinteza?']);   // redom, bez „van spiska“
   await strana.click('#izmenaZatvori');
+
+  // Učenje: kartica van gradiva je označena.
+  await strana.click('.spil:has-text("skripta: Jun") button:has-text("Uči")');
+  for (let i = 0; i < 4; i++) {
+    const van = await strana.isVisible('#ucenjeVan');
+    assert.equal(van, (await strana.textContent('#ucenjePitanje')) === 'Šta je fotosinteza?');
+    await strana.keyboard.press('Space');
+    await strana.keyboard.press('3');
+  }
+  await strana.click('#zavrsiUcenje');
+
+  // PDF: sva pitanja sa celim odgovorima, oznaka za odgovor van gradiva, srpska slova.
+  await strana.click('.spil:has-text("skripta: Jun") button:has-text("Pitanja i odgovori (PDF)")');
+  await strana.waitForFunction(() => window.__preuzeto.some(f => f.filename.endsWith('.pdf')));
+  const pdf = await strana.evaluate(async () => {
+    const f = window.__preuzeto.find(x => x.filename.endsWith('.pdf'));
+    const dok = await pdfjsLib.getDocument({ data: new Uint8Array(await f.blob.arrayBuffer()) }).promise;
+    let tekst = '';
+    for (let i = 1; i <= dok.numPages; i++) tekst += (await (await dok.getPage(i)).getTextContent()).items.map(x => x.str).join(' ') + '\n';
+    return { ime: f.filename, tekst: tekst.replace(/\s+/g, ' ') };
+  });
+  assert.equal(pdf.ime, 'skripta - Jun - pitanja i odgovori.pdf');
+  assert.match(pdf.tekst, /skripta: Jun/);
+  assert.match(pdf.tekst, /Biologija · ispitna pitanja „Jun“ · odgovoreno 3 od 3/);
+  assert.match(pdf.tekst, /1\. Šta je ćelija\? Ćelija je osnovna jedinica građe i funkcije svih živih bića\./);
+  assert.match(pdf.tekst, /2\. Koji su delovi ćelije i koja je uloga svakog\? Jedro sadrži DNK\. Mitohondrije su mesto ćelijskog disanja\./);
+  assert.match(pdf.tekst, /3\. Šta je fotosinteza\? Odgovor nije iz gradiva: napisao ga je Claude iz svog znanja\. Proveri ga\. Fotosinteza je proces/);
+  assert.match(pdf.tekst, /strana 1 od 1/);
 
   // Novo otvaranje istog PDF-a: skup je opet izabran (poslednji sačuvan), naziv i predmet ga prate.
   await spremiPdf(strana);
@@ -693,6 +733,32 @@ test('kartice iz ispitnih pitanja: odgovori iz gradiva, redom pitanja, prijava p
   await strana.selectOption('#izborSkupa', '');
   assert.equal(await strana.isHidden('#gustinaPolje'), false);
   assert.equal(await strana.textContent('#skrivenaPoglavljaTekst'), 'Sva poglavlja ovog PDF-a su već u špilovima.');
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('dopuna van gradiva prekinuta ograničenjem: „Dovrši“ je završava kasnije, bez ponovnog slanja gradiva', async () => {
+  let ograniceno = true;
+  const { strana, greske, pitanja, kontekst } = await novaStrana(prompt =>
+    /<ispitna_pitanja_bez_odgovora>/.test(prompt) && ograniceno ? { greska: 'rate_limited', reason: 'usage_limit' } : claudeZaPitanja(prompt));
+  await spremiPdf(strana);
+  await strana.click('#pitanjaRucno');
+  await strana.fill('#skupNaziv', 'Jun');
+  await strana.fill('#skupPitanja', IZVUCENA.join('\n'));
+  await strana.click('#skupSacuvaj');
+  await strana.waitForSelector('#skupIzmena', { state: 'hidden' });
+  await strana.click('#napravi');
+  await strana.waitForSelector('#pravljenjePoruka.err');
+  assert.match(await strana.textContent('#pravljenjePoruka'), /Dostignuto je ograničenje.*Ostali su odgovori van gradiva: kasnije ponovo izaberi isti PDF i klikni „Dovrši“\./);
+  assert.equal(await strana.textContent('#nastavi'), 'Dovrši špil „skripta: Jun“: odgovori van gradiva');
+  ograniceno = false;
+  const pre = pitanja.length;
+  await strana.click('#nastavi');
+  await strana.waitForSelector('#pravljenjePoruka.warn');
+  assert.equal(pitanja.length, pre + 1);   // samo dopuna
+  assert.match(pitanja[pre], /<ispitna_pitanja_bez_odgovora>/);
+  assert.match(await strana.textContent('#pravljenjePoruka'), /Za pitanje 3 odgovor nije nađen u gradivu/);
+  assert.equal(await strana.isHidden('#nastavi'), true);
   assert.deepEqual(greske, []);
   await kontekst.close();
 });

@@ -28,8 +28,13 @@ tokenu.
    (fotografija, sken; skeniran PDF se pretvara u slike). Claude izdvaja pitanja (sa slika ih i čita), korisnik ih
    proverava i ispravlja (jedno po redu) i čuva, sa nazivom i predmetom. Kad je skup izabran („Kartice iz“), kartice se
    prave samo za ta pitanja: svaki deo gradiva ide uz spisak pitanja, odgovori se uzimaju isključivo iz tog dela, dugi
-   odgovori se dele na više kartica sa užim pitanjima, kartice idu redom pitanja, a na kraju se javlja za koja pitanja
-   odgovor nije nađen. Špil iz pitanja ne troši poglavlja. Bez skupa kartice se prave iz celog izabranog gradiva.
+   odgovori se dele na više kartica sa užim pitanjima, kartice idu redom pitanja. Uz kartice Claude vraća i ceo
+   odgovor na svako pitanje (iz svakog dela gradiva koji ga pominje), koji se čuva u špilu. Za pitanja bez odgovora u
+   gradivu, posle svih delova, jedan poziv traži odgovor iz Claude-ovog znanja (internet aplikaciji u Claude-u nije
+   dostupan); te kartice i odgovori su označeni („nije iz gradiva, proveri“). Ako se taj korak prekine, „Dovrši“ ga
+   završava. **„Pitanja i odgovori (PDF)“** izvozi sva pitanja sa celim odgovorima (A4, DejaVu Sans: latinica i
+   ćirilica, broj strane, oznaka za odgovore van gradiva). Špil iz pitanja ne troši poglavlja. Bez skupa kartice se
+   prave iz celog izabranog gradiva.
 5. Posle svakog dela kartice i napredak („urađeno N od M delova“) su sačuvani. Ako se pravljenje prekine (ograničenje
    korišćenja, otkazivanje, zatvorena strana), napravljene kartice ostaju, a kad se kasnije izabere **isti PDF**
    (prepoznaje se po otisku teksta), dugme „Nastavi“ nastavlja od prvog neurađenog dela.
@@ -94,9 +99,10 @@ js/fajlovi.js       ispitna pitanja iz fajla: tekst iz PDF/DOCX/TXT (DOCX bez bi
 js/ucenje.js        SM-2
 js/skladiste.js     baza artifakta (db) ili browser (gost), CSV, rezervna kopija
 js/lokalna-baza.js  baza u browseru (IndexedDB) za goste, isti interfejs kao db
+js/pdf-izvoz.js     PDF sa ispitnim pitanjima i celim odgovorima (jsPDF)
 js/tema.js          svetla/tamna tema i veličina slova (preuzeto iz Faktura)
-lib/                pdf.js 3.11 (iz Faktura)
-fontovi/            Atkinson Hyperlegible Next (OFL)
+lib/                pdf.js 3.11 (iz Faktura), jsPDF 4.2.1 (MIT)
+fontovi/            Atkinson Hyperlegible Next (OFL); DejaVu Sans za PDF, podskup (slobodna licenca, DejaVu-LICENSE.txt)
 test/               testovi; primeri/ su PDF-ovi za testove, alati/napravi_primere.py ih pravi
 ```
 
@@ -117,5 +123,5 @@ koja preživljava ponovno učitavanje strane.
 ## Objavljivanje
 
 Artifakt objavljuje Claude (claude.ai ili Claude Code sa claude.ai nalogom), alatom za objavljivanje iz fajlova:
-`index.html`, `css/`, `js/`, `lib/` i `fontovi/*.woff2`, na artifakt `aae325db-7e57-4791-8638-32d72dc1eef1`.
+`index.html`, `css/`, `js/`, `lib/*.js` i `fontovi/*.woff2`, `fontovi/*.ttf`, na artifakt `aae325db-7e57-4791-8638-32d72dc1eef1`.
 Mogućnosti artifakta: `sample` (sa slikama), `db`, `user`, `downloads`.
