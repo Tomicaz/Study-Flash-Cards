@@ -1,47 +1,140 @@
-// Špilovi se čuvaju samo u ovom browseru (localStorage). Ništa ne ide na server; Claude vidi samo tekst koji mu se pošalje.
+// Špilovi se čuvaju u bazi ovog artifakta na claude.ai, u privatnom delu korisnika (data/users/<id>/): vidi ih samo on,
+// sa svakog uređaja na kom je prijavljen. Ni vlasnik artifakta ih ne vidi.
+//
+// Špil:     data/users/<id>/<spilId>                 { naziv, napravljen, izvor }
+// Kartice:  data/users/<id>/<spilId>/kartice/<n>     { kartice: { <idKartice>: { r, pitanje, odgovor, ef, … } } }
+// Kartice su u dokumentima po 200 (dokument sme najviše 256 KiB), pa ocena kartice upisuje samo nju.
+//
+// Ova strana je jedini izvor istine dok je otvorena: svaka izmena prvo menja špilove u memoriji, pa se upisuje u bazu,
+// i to jedan upis za drugim po dokumentu. Zato pravljenje kartica, učenje, uvoz i izmena ne gaze jedno drugo.
 import { novaKartica } from './ucenje.js';
 
-// Svi GitHub Pages sajtovi istog naloga (tomicaz.github.io/…) dele isti localStorage, pa imena počinju sa „fk-“
-// da se ne sudare sa drugim aplikacijama. Tema i veličina slova su namerno zajedničke (tema.js).
-export const K = { spilovi: 'fk-spilovi', kljuc: 'fk-kljuc', model: 'fk-model' };
+const PO_DOKUMENTU = 200;
+let db = null, korisnik = null;
+let spilovi = [];   // [{ id, naziv, napravljen, izvor, kartice: [{ id, deo, r, pitanje, odgovor, ef, razmak, ponavljanja, sledeci }] }]
 
-// Stara imena (pre „fk-“): prenose se jednom. Ključ i model samo ako zaista izgledaju kao naši, da se ne preuzme tuđe.
-export function prenesiStaraImena(jeModel) {
-  const prenesi = (staro, novo, nase) => {
-    try {
-      const v = localStorage.getItem(staro);
-      if (v === null || !nase(v)) return;
-      if (localStorage.getItem(novo) === null) localStorage.setItem(novo, v);
-      localStorage.removeItem(staro);
-    } catch { /* privatni režim */ }
-  };
-  prenesi('spilovi-v1', K.spilovi, () => true);
-  prenesi('kljuc', K.kljuc, v => v.startsWith('sk-ant-'));
-  prenesi('model', K.model, jeModel);
-  try {
-    const v = sessionStorage.getItem('kljuc');
-    if (v?.startsWith('sk-ant-')) { sessionStorage.setItem(K.kljuc, v); sessionStorage.removeItem('kljuc'); }
-  } catch { /* privatni režim */ }
+export class GreskaSkladista extends Error {}
+const NEMA_MESTA = 'Baza aplikacije je puna. Izvezi i obriši špil koji ti ne treba, pa pokušaj ponovo.';
+
+// Povezivanje sa bazom. Vraća false ako baza nije dostupna (stranica nije otvorena u Claude-u ili korisnik nije prijavljen).
+export async function povezi(claude) {
+  if (!claude?.use) return false;
+  const [d, u] = await Promise.all([claude.use('db'), claude.use('user')]);
+  const id = d && u ? await u.id() : null;
+  if (!id) return false;
+  db = d; korisnik = id;
+  return true;
 }
 
-export function ucitajSpilove() {
-  try { return JSON.parse(localStorage.getItem(K.spilovi)) || []; } catch { return []; }
+const spilRef = id => db.collection(`data/users/${korisnik}`).doc(id);
+const deoRef = (id, n) => spilRef(id).collection('kartice').doc(String(n));
+
+// Jedan upis za drugim po dokumentu (baza traži da se upisi u isti dokument ne preklapaju).
+const redovi = new Map();
+function upisi(ref, radnja) {
+  const posao = (redovi.get(ref.path) || Promise.resolve()).catch(() => {}).then(() => pokusaj(radnja));
+  redovi.set(ref.path, posao);
+  return posao;
+}
+async function pokusaj(radnja) {
+  try { return await radnja(); }
+  catch (e) {
+    if (e?.code === 'unavailable') {   // prolazna greška: još jednom posle kratke pauze
+      await new Promise(r => setTimeout(r, 500 + Math.random() * 1000));
+      try { return await radnja(); } catch (e2) { throw greska(e2); }
+    }
+    throw greska(e);
+  }
+}
+const greska = e => new GreskaSkladista(e?.code === 'quota_exceeded' ? NEMA_MESTA
+  : `Čuvanje nije uspelo (${e?.code || e?.message || e}). Proveri vezu i pokušaj ponovo.`);
+
+const polja = k => ({ r: k.r, pitanje: k.pitanje, odgovor: k.odgovor, ef: k.ef, razmak: k.razmak, ponavljanja: k.ponavljanja, sledeci: k.sledeci });
+
+export async function ucitaj() {
+  const snimak = await db.collection(`data/users/${korisnik}`).get();
+  spilovi = await Promise.all(snimak.docs.map(async d => {
+    const delovi = await spilRef(d.id).collection('kartice').get();
+    const kartice = delovi.docs.flatMap(deo => Object.entries(deo.data().kartice || {})
+      .map(([id, k]) => ({ ...k, id, deo: Number(deo.id) })));
+    kartice.sort((a, b) => a.r - b.r);
+    const { naziv, napravljen, izvor = null } = d.data();
+    return { id: d.id, naziv, napravljen, izvor, kartice };
+  }));
+  spilovi.sort((a, b) => b.napravljen - a.napravljen);
+  return spilovi;
 }
 
-export function sacuvajSpilove(spilovi) {
-  try { localStorage.setItem(K.spilovi, JSON.stringify(spilovi)); return true; }
-  catch { return false; }   // pun prostor (oko 5 MB) ili privatni režim
+export const sviSpilovi = () => spilovi;
+export const nadji = id => spilovi.find(s => s.id === id);
+
+// Novi špil (odmah u memoriji, upis u pozadini). izvor: podaci za nastavak pravljenja iz PDF-a, ili null.
+export function napraviSpil(naziv, izvor = null) {
+  const spil = { id: crypto.randomUUID?.() || String(Date.now()), naziv, napravljen: Date.now(), izvor, kartice: [] };
+  spilovi.unshift(spil);
+  const upis = upisi(spilRef(spil.id), () => spilRef(spil.id).set({ naziv, napravljen: spil.napravljen, izvor }));
+  return { spil, upis };
 }
 
-// Svaka izmena polazi od onoga što je u browseru baš sada, pa ne gazi ono što je u međuvremenu sačuvano drugde na strani
-// (npr. učenje ili uvoz CSV-a dok Claude pravi kartice). Vraća false ako nije sačuvano (pun prostor).
-export function izmeniSpilove(izmena) {
-  const spilovi = ucitajSpilove();
-  izmena(spilovi);
-  return sacuvajSpilove(spilovi);
+export function izmeniIzvor(spil, izvor) {
+  spil.izvor = izvor;
+  return upisi(spilRef(spil.id), () => spilRef(spil.id).update({ izvor }));
 }
 
-export const noviSpil = naziv => ({ id: crypto.randomUUID?.() || String(Date.now()), naziv, napravljen: Date.now(), kartice: [] });
+// Dodaje kartice na kraj špila. Vraća obećanje upisa.
+export function dodajKartice(spil, nove) {
+  const izmene = new Map();   // deo → { idKartice: polja }
+  let r = spil.kartice.length ? spil.kartice[spil.kartice.length - 1].r + 1 : 0;
+  let deo = spil.kartice.length ? Math.max(...spil.kartice.map(k => k.deo)) : 0;
+  let uDelu = spil.kartice.filter(k => k.deo === deo).length;
+  const postojeci = new Set(spil.kartice.map(k => k.deo));
+  for (const n of nove) {
+    if (uDelu >= PO_DOKUMENTU) { deo++; uDelu = 0; }
+    const k = { ...n, r: r++, deo };
+    spil.kartice.push(k);
+    uDelu++;
+    if (!izmene.has(deo)) izmene.set(deo, {});
+    izmene.get(deo)[k.id] = polja(k);
+  }
+  return Promise.all([...izmene].map(([n, mapa]) => {
+    const ref = deoRef(spil.id, n);
+    return upisi(ref, () => postojeci.has(n) ? ref.update({ kartice: mapa }) : ref.set({ kartice: mapa }));
+  }));
+}
+
+// Upisuje jednu karticu (posle ocene).
+export function sacuvajKarticu(spil, kartica) {
+  const i = spil.kartice.findIndex(k => k.id === kartica.id);
+  if (i < 0) return Promise.resolve();
+  const k = { ...kartica, deo: spil.kartice[i].deo, r: spil.kartice[i].r };
+  spil.kartice[i] = k;
+  const ref = deoRef(spil.id, k.deo);
+  return upisi(ref, () => ref.update({ kartice: { [k.id]: polja(k) } }));
+}
+
+// Zamenjuje sve kartice špila (izmena spiska): delovi se pišu iznova, višak se briše.
+export function zameniKartice(spil, kartice) {
+  const stariDelova = new Set(spil.kartice.map(k => k.deo)).size ? Math.max(...spil.kartice.map(k => k.deo)) + 1 : 0;
+  spil.kartice = kartice.map((k, i) => ({ ...k, r: i, deo: Math.floor(i / PO_DOKUMENTU) }));
+  const delova = Math.ceil(spil.kartice.length / PO_DOKUMENTU);
+  const poslovi = [];
+  for (let n = 0; n < Math.max(delova, stariDelova); n++) {
+    const ref = deoRef(spil.id, n);
+    if (n >= delova) { poslovi.push(upisi(ref, () => ref.delete())); continue; }
+    const mapa = Object.fromEntries(spil.kartice.filter(k => k.deo === n).map(k => [k.id, polja(k)]));
+    poslovi.push(upisi(ref, () => ref.set({ kartice: mapa })));
+  }
+  return Promise.all(poslovi);
+}
+
+export function obrisiSpil(spil) {
+  spilovi = spilovi.filter(s => s !== spil);
+  const delova = spil.kartice.length ? Math.max(...spil.kartice.map(k => k.deo)) + 1 : 0;
+  return Promise.all([
+    ...Array.from({ length: delova }, (_, n) => upisi(deoRef(spil.id, n), () => deoRef(spil.id, n).delete())),
+    upisi(spilRef(spil.id), () => spilRef(spil.id).delete()),
+  ]);
+}
 
 // ---------- CSV (pitanje;odgovor), kao uvoz u Anki i Quizlet ----------
 

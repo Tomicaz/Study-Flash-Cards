@@ -4,10 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1d5c87">
-<!-- Bezbednost: stranica učitava samo svoje fajlove i razgovara samo sa Claude API-jem (ključ korisnika ne ide nigde drugde). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.anthropic.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Fleš kartice iz PDF-a</title>
+<meta name="claude:search" content="Aplikacija za učenje koja od OCR-ovane skripte ili knjige u PDF-u pravi fleš kartice (pitanje i odgovor) uz pomoć Claude-a. Kartice se uče sa ponavljanjem u razmacima, kao u Anki-ju, i mogu se izvesti u CSV. Svetle kartice sa obojenim zaglavljima, na srpskom.">
 <link rel="stylesheet" href="css/stil.css">
 <script src="js/tema.js"></script>
 <script src="lib/pdf.min.js"></script>
@@ -17,7 +16,7 @@
 <header class="top"><div class="wrap">
   <div>
     <h1>Fleš kartice iz PDF-a</h1>
-    <p>Učitaj OCR-ovanu skriptu ili knjigu. Tekst se sređuje u ovom browseru, Claude od njega pravi kartice, a ti učiš sa ponavljanjem u razmacima.</p>
+    <p>Učitaj OCR-ovanu skriptu ili knjigu. Tekst se sređuje u ovom browseru, Claude od njega pravi kartice na tvom Claude nalogu, a ti učiš sa ponavljanjem u razmacima.</p>
   </div>
   <div class="prikaz">
     <label class="prekidac"><input type="checkbox" id="temaPrekidac" role="switch"><span class="klizac" aria-hidden="true"></span>Tamna tema</label>
@@ -41,22 +40,17 @@
     <div class="akcije"><span class="stanje" id="ucenjeStanje"></span><button type="button" class="btn" id="zavrsiUcenje">Završi učenje</button></div>
   </section>
 
-  <section class="card" id="kljucKartica" data-boja="ljubicasta">
-    <h2><span class="step">1</span>Claude API ključ</h2>
-    <div class="red">
-      <label class="f">API ključ (počinje sa sk-ant-)
-        <input type="password" id="kljuc" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
-      </label>
-      <label class="f">Model (cena za milion tokena: ulaz / izlaz)
-        <select id="model"></select>
-      </label>
+  <section class="card" id="veza" data-boja="ljubicasta">
+    <div id="vezaPoruka" class="msg">Povezujem se sa Claude-om…</div>
+    <div id="vanClaudea" hidden>
+      <h2>Aplikacija radi u Claude-u</h2>
+      <p>Kartice pravi Claude na tvom nalogu (Pro, Max, Team), bez API ključa, pa se aplikacija otvara na claude.ai.</p>
+      <div class="red" style="margin-top:12px"><a class="btn ljubicasta" id="vanClaudeaLink" href="https://claude.ai/artifact/N6umLBzdTZfhj4DJY5Dm5S">Otvori u Claude-u</a></div>
     </div>
-    <p class="note"><label class="cek"><input type="checkbox" id="zapamtiKljuc"> Zapamti ključ na ovom uređaju</label></p>
-    <p class="note">Ključ se pravi na <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> i troši tvoj kredit. Ostaje samo u ovom browseru i šalje se jedino Anthropic-u. Ako nije označeno „Zapamti“, briše se kad zatvoriš karticu. Na tuđem računaru ga ne pamti.</p>
   </section>
 
   <section class="card" data-boja="plava">
-    <h2><span class="step">2</span>PDF (skripta ili knjiga)</h2>
+    <h2><span class="step">1</span>PDF (skripta ili knjiga)</h2>
     <div class="red">
       <label class="filebtn plava" id="pdfDugme">Izaberi PDF<input type="file" id="pdf" accept="application/pdf,.pdf"></label>
       <span id="pdfIme" class="prazno">Nije izabran fajl.</span>
@@ -68,8 +62,8 @@
         <li>Strana: <b id="brStrana"></b></li>
         <li>Delova za slanje: <b id="brDelova"></b></li>
         <li>Tokena: <b id="brTokena"></b> (<span id="ustedeno"></span>)</li>
-        <li>Procena cene: <b id="procenaCene"></b></li>
       </ul>
+      <p class="note">Svaki deo je jedna poruka Claude-u i troši ograničenje korišćenja tvog naloga, kao poruke u četu. Ako se ograničenje dostigne, napravljene kartice ostaju, a kasnije se nastavlja istim PDF-om.</p>
       <p class="note" id="izbaceno" hidden></p>
       <div class="red" style="margin-top:12px">
         <label class="f">Koliko kartica
@@ -85,6 +79,7 @@
       </div>
       <div class="red" style="margin-top:12px">
         <button type="button" class="btn zelena" id="napravi">Napravi kartice</button>
+        <button type="button" class="btn plava" id="nastavi" hidden>Nastavi</button>
       </div>
       <details>
         <summary>Tekst koji se šalje Claude-u</summary>
@@ -100,12 +95,12 @@
   </section>
 
   <section class="card" data-boja="zelena">
-    <h2><span class="step">3</span>Špilovi</h2>
+    <h2><span class="step">2</span>Špilovi</h2>
     <ul class="spilovi" id="spilovi"></ul>
     <div class="red" style="margin-top:12px">
       <label class="filebtn">Uvezi CSV<input type="file" id="uvozCsv" accept=".csv,.tsv,.txt,text/csv"></label>
     </div>
-    <p class="note">Kartice i napredak se čuvaju samo u ovom browseru. Izvoz u CSV (pitanje;odgovor) služi za rezervnu kopiju i za prenos u Anki ili Quizlet.</p>
+    <p class="note">Kartice i napredak se čuvaju na tvom Claude nalogu, pa su isti na svakom uređaju; ne vidi ih niko drugi. Izvoz u CSV (pitanje;odgovor) služi za rezervnu kopiju i za prenos u Anki ili Quizlet.</p>
     <div id="spiloviPoruka" class="msg" hidden></div>
   </section>
 
