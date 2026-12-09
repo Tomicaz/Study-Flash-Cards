@@ -154,3 +154,63 @@ h3 { font: 600 17px/1.2 var(--font-body); margin: 16px 0 8px; }
 .slike .stavka .ime { flex: 1 1 220px; }
 .koraci { margin: 8px 0 12px; padding-left: 22px; color: var(--ink); font-size: 16px; }
 .koraci li + li { margin-top: 4px; }
+
+/* ---------- Kartice na rasklapanje (js/kartice.js, preuzeto iz Faktura, sa njihovim CSS-om) ---------- */
+details.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+details.panel:not(#nova) { border-top: 4px solid var(--boja-kartice); }
+details.panel > summary { cursor: pointer; padding: 16px; color: var(--ink); font: 600 19px/1.2 var(--font-body); letter-spacing: .02em; list-style: none; display: flex; align-items: center; }
+details.panel > summary::-webkit-details-marker { display: none; }
+details.panel > summary .broj { margin-left: 6px; color: var(--muted); font-weight: 500; }
+details.panel > summary::after { content: ""; margin-left: auto; width: 10px; height: 10px; border-right: 2.5px solid var(--muted); border-bottom: 2.5px solid var(--muted); transform: translateY(-3px) rotate(45deg); transition: transform .2s; }
+details.panel[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+details.panel > .sadrzaj { padding: 4px 16px 16px; }
+details.panel > .sadrzaj > .opis { margin: 0 0 12px; color: var(--muted); }
+.sadrzaj > .msg { margin-bottom: 12px; }
+.sadrzaj .spilovi:empty { display: none; }
+details.panel { overflow: clip; }
+:root { --lepljenje: 0px; --povrsina: linear-gradient(var(--surface), var(--surface)); }
+details.panel[open] > summary { position: sticky; top: calc(var(--lepljenje) + var(--vrh-kartice, 0px)); scroll-margin-top: calc(var(--lepljenje) + var(--vrh-kartice, 0px));
+  z-index: 4; background: var(--povrsina) var(--bg); border-bottom: 1px solid var(--line); border-top: 4px solid var(--boja-kartice, var(--line)); }   /* isti razmak kao zatvoren: otvaranje ne menja raspored naslova */
+/* Traku u boji otvorene kartice nosi naslov (kartica tada nema gornji okvir), pa traka ostaje i kad je naslov zalepljen. */
+details.panel[open]:not(#nova) { border-top-width: 0; }
+/* Dok je naslov zalepljen (klasa zalepljen, kartice.js), sve iznad njega boji se bojom strane (senka naviše; kartica je
+   seče po svojoj širini), pa ni na telefonu ništa od liste ne može da se vidi iznad naslova. */
+details.panel.zalepljen > summary { box-shadow: 0 -100vh 0 100vh var(--bg); }
+
+/* Složene kartice (kartice.js): dok je jedna kartica otvorena, zatvorene iznad nje stoje uz vrh ekrana, a one ispod uz
+   dno, sa uobičajenim razmakom; naslov otvorene se lepi ispod gornjih (--vrh-kartice). „Nova faktura“ ne učestvuje
+   (data-ne-slaze). Razmake pokrivaju popune u boji strane unutar samih složenih kartica (pomeraju se zajedno sa njima),
+   a popuna „ivica“ iznad prve donje kartice crta donji okvir otvorene kartice. Popune su u naslovu kartice, čiji je
+   vrh ispod trake od 4 px. */
+details.panel.slozena-gore { position: sticky; top: calc(var(--lepljenje) + var(--slaganje)); z-index: 6; overflow: visible; background: var(--povrsina) var(--bg); }   /* boja za Safari, vidi gore */
+details.panel.slozena-dole { position: sticky; bottom: var(--slaganje); z-index: 6; overflow: visible; }
+details.panel:is(.slozena-gore, .slozena-dole) > summary { position: relative; }
+/* Telefon: otvorena kartica je visoka bar do složenih kartica ispod nje (do dna ekrana), pa se strana uvek može
+   pomeriti tako da je naslov kartice ispod gornjih: iznad složenih kartica se ne vidi zaglavlje strane, ni kad je
+   lista kratka. --vrh-kartice i --dno-slaganja daje kartice.js. */
+@media (max-width: 760px) {
+  details.panel[open]:not([data-ne-slaze]) { min-height: calc(100dvh / var(--z) - var(--lepljenje) - var(--vrh-kartice, 0px) - var(--dno-slaganja, 0px)); }
+}
+.popuna { position: absolute; left: -1px; right: -1px; background: var(--bg); pointer-events: none; }
+.popuna.ispod { top: calc(100% + 1px); height: var(--razmak-kartica); }
+.popuna.iznad-dole { bottom: calc(100% + 4px); height: var(--razmak-kartica); }
+.popuna.ivica { bottom: calc(100% + 4px + var(--razmak-kartica)); background: none; }   /* .usna: donja ivica otvorene kartice */
+/* Donja ivica kartice (zaobljeni uglovi i linija) preko sadržaja koji se nastavlja ispod nje: unutar uglova se vidi
+   sadržaj, van njih boja strane (senka). Crtaju je popuna iznad složenih kartica i zavesa dok se kartica otvara i zatvara. */
+.usna { height: 7px; overflow: hidden; }
+.usna > div { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; border: 1px solid var(--line); border-radius: 0 0 6px 6px;
+  box-shadow: 0 0 0 40px var(--bg); }
+
+/* Otvaranje i zatvaranje kartice (kartice.js). Dok traje animacija (.u-pokretu na roditelju kartica), ništa nije
+   zalepljeno: svaki blok stoji gde ga raspored stavi, a kartice.js ga pomera (transform) na mesto gde tada treba da bude.
+   Kartica koja se otvara ili zatvara (.menja-se) seče svoj sadržaj, koji klizi ispod naslova; deo kartice ispod ivice do
+   koje se vidi sadržaj pokriva zavesa u boji strane, sa donjom ivicom kartice na vrhu. */
+details.panel { position: relative; }
+.u-pokretu { position: relative; }   /* zavesa stoji u njemu */
+.u-pokretu :is(details.panel, details.panel > summary, .menja-se > .pretraga-red, .menja-se th) { position: relative !important; top: 0 !important; bottom: auto !important; }
+.u-pokretu details.panel > summary { box-shadow: none !important; }
+.u-pokretu .menja-se { overflow: clip !important; }   /* i složena kartica (inače overflow: visible zbog popuna) */
+.u-pokretu .popuna { display: none; }
+.zavesa-kartice { position: absolute; top: 0; pointer-events: none; }
+.zavesa-kartice > .usna { position: relative; }
+.zavesa-kartice::after { content: ""; position: absolute; left: 0; right: 0; top: 7px; bottom: 0; background: var(--bg); }

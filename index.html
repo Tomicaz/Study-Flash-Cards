@@ -11,12 +11,13 @@
 <script src="js/tema.js"></script>
 <script src="lib/pdf.min.js"></script>
 <script type="module" src="js/app.js"></script>
+<script type="module" src="js/kartice.js"></script>
 </head>
 <body>
 <header class="top"><div class="wrap">
   <div>
     <h1>Fleš kartice iz PDF-a</h1>
-    <p>Učitaj OCR-ovanu skriptu ili knjigu. Tekst se sređuje u ovom browseru, Claude od njega pravi kartice na tvom Claude nalogu, a ti učiš sa ponavljanjem u razmacima.</p>
+    <p>Kartice i skripte za ispit iz tvojih PDF-ova, uz Claude.</p>
   </div>
   <div class="prikaz">
     <label class="prekidac"><input type="checkbox" id="temaPrekidac" role="switch"><span class="klizac" aria-hidden="true"></span>Tamna tema</label>
@@ -50,31 +51,23 @@
     </div>
   </section>
 
-  <section class="card" data-boja="plava">
-    <h2><span class="step">1</span>Gradivo (skripta ili knjiga)</h2>
-    <div id="gradivo" hidden>
-      <h3 style="margin-top:0">Sačuvano gradivo</h3>
-      <ul class="spilovi" id="gradivoLista"></ul>
-      <p class="note" id="gradivoNapomena">Sređen tekst svakog učitanog PDF-a se čuva ovde, na tvom Claude nalogu; niko drugi ga ne vidi.</p>
-      <h3>Ili novi PDF</h3>
-    </div>
+  <details class="panel" id="panelGradivo" data-boja="plava">
+    <summary><span class="step">1</span>Gradivo <span class="broj" id="brojGradiva"></span></summary>
+    <div class="sadrzaj">
+    <p class="opis">Učitaj PDF skripte ili knjige, izaberi poglavlja i napravi kartice.</p>
+    <ul class="spilovi" id="gradivoLista"></ul>
     <div id="gradivoPoruka" class="msg" hidden></div>
     <div class="red">
-      <label class="filebtn plava" id="pdfDugme">Izaberi PDF<input type="file" id="pdf" accept="application/pdf,.pdf"></label>
+      <label class="filebtn plava" id="pdfDugme">Učitaj PDF<input type="file" id="pdf" accept="application/pdf,.pdf"></label>
       <span id="pdfIme" class="prazno">Nije izabran fajl.</span>
     </div>
     <progress id="citanjeNapredak" hidden></progress>
     <div id="pdfPoruka" class="msg" hidden></div>
     <div id="pdfRezultat" hidden>
-      <ul class="brojke">
-        <li>Strana: <b id="brStrana"></b></li>
-        <li>Delova za slanje: <b id="brDelova"></b></li>
-        <li>Tokena: <b id="brTokena"></b> (<span id="ustedeno"></span>)</li>
-      </ul>
-      <p class="note">Svaki deo je jedna poruka Claude-u i troši ograničenje korišćenja tvog naloga, kao poruke u četu. Ako se ograničenje dostigne, napravljene kartice ostaju, a kasnije se nastavlja istim PDF-om.</p>
+      <p class="note"><b id="brStrana"></b> str. · <b id="brDelova"></b> delova · <span id="brTokena"></span> tokena (<span id="ustedeno"></span>)</p>
       <p class="note" id="izbaceno" hidden></p>
       <div id="izborPoglavlja" hidden>
-        <h3>Poglavlja za kartice</h3>
+        <h3>Poglavlja</h3>
         <div class="red">
           <button type="button" class="btn" id="svaPoglavlja">Sva</button>
           <button type="button" class="btn" id="nijednoPoglavlje">Nijedno</button>
@@ -109,8 +102,7 @@
         <button type="button" class="btn plava" id="nastavi" hidden>Nastavi</button>
       </div>
       <details>
-        <summary>Tekst koji se šalje Claude-u</summary>
-        <p class="note">Ovo je sav tekst iz PDF-a, sređen da troši što manje tokena: bez zaglavlja, podnožja, brojeva strana i tačkica iz sadržaja, sa spojenim rečima i pasusima. Naslovi počinju sa „##“.</p>
+        <summary>Sređen tekst</summary>
         <textarea class="tekst" id="ocistenTekst" readonly></textarea>
         <div class="red" style="margin-top:8px"><button type="button" class="btn" id="preuzmiTekst">Preuzmi kao .txt</button></div>
       </details>
@@ -119,17 +111,19 @@
     <progress id="pravljenjeNapredak" hidden></progress>
     <div id="pravljenjePoruka" class="msg" hidden></div>
     <button type="button" class="btn crvena" id="otkazi" style="margin-top:8px" hidden>Otkaži pravljenje</button>
-  </section>
+    </div>
+  </details>
 
-  <section class="card" id="ispitna" data-boja="ljubicasta">
-    <h2><span class="step">2</span>Ispitna pitanja <small class="note" style="font-weight:500">(nije obavezno)</small></h2>
-    <p class="note">Ako znaš pitanja koja će biti na ispitu, dodaj ih: kartice se onda prave samo za njih, a odgovori se traže isključivo u gradivu. Dugi odgovori se dele na više kartica. Bez ispitnih pitanja kartice se prave iz celog izabranog gradiva.</p>
+  <details class="panel" id="ispitna" data-boja="ljubicasta">
+    <summary><span class="step">2</span>Ispitna pitanja <span class="broj" id="brojSkupova"></span></summary>
+    <div class="sadrzaj">
+    <p class="opis">Pitanja sa ispita: kartice i skripta se prave samo za njih, a odgovori se traže u gradivu.</p>
     <ul class="spilovi" id="skupoviLista"></ul>
-    <div class="red" style="margin-top:12px">
+    <div class="red">
       <label class="filebtn ljubicasta">Dodaj iz fajla<input type="file" id="pitanjaFajl" multiple accept=".pdf,.docx,.doc,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*"></label>
       <button type="button" class="btn" id="pitanjaRucno">Upiši ručno</button>
     </div>
-    <p class="note">PDF, Word (.docx), tekst (.txt) ili slike (fotografija, sken; može više odjednom). Sa slika i skeniranog PDF-a pitanja čita Claude.</p>
+    <p class="note">PDF, Word (.docx), tekst (.txt) ili slike (fotografija, sken; može više odjednom).</p>
     <div id="pitanjaPoruka" class="msg" hidden></div>
     <div id="skupIzmena" hidden>
       <div class="red">
@@ -149,36 +143,33 @@
         <span class="note" id="skupBroj" style="margin:0"></span>
       </div>
     </div>
-  </section>
+    </div>
+  </details>
 
-  <section class="card" id="skriptaOdeljak" data-boja="tirkizna">
-    <h2><span class="step">3</span>Skripta za ispit</h2>
-    <p class="note" style="margin-top:0">Claude prolazi kroz ispitna pitanja i na svako odgovara u celosti, iz izabranog gradiva. Šta u gradivu fali, dopisuje iz svog znanja i to jasno označi. Kad je skripta gotova, „Dopuni sa interneta“ dodaje i dopune sa izvorima sa interneta, preko Claude četa. Dobijaš uređen PDF: naslovnu stranu, sadržaj, okvir „Ukratko“ uz svako pitanje i, gde pomaže, sliku.</p>
-    <ul class="spilovi" id="skripteLista" style="margin-top:12px"></ul>
+  <details class="panel" id="skriptaOdeljak" data-boja="tirkizna">
+    <summary><span class="step">3</span>Skripta za ispit <span class="broj" id="brojSkripti"></span></summary>
+    <div class="sadrzaj">
+    <p class="opis">Celi odgovori na ispitna pitanja iz gradiva, kao uređen PDF.</p>
+    <ul class="spilovi" id="skripteLista"></ul>
     <div id="skriptaSlike" class="slike" hidden>
       <h3 id="skriptaSlikeNaslov" style="margin-top:0">Slike</h3>
-      <p class="note" style="margin-top:0">Claude je predložio slike uz ova pitanja. „Potraži“ otvara Wikimedia Commons; sačuvaj sliku koja ti se dopada (JPG ili PNG) i dodaj je ovde. Slike nisu obavezne.</p>
+      <p class="note" style="margin-top:0">Sačuvaj sliku sa Wikimedia Commons i dodaj je (nije obavezno).</p>
       <ul class="spilovi" id="skriptaSlikeLista"></ul>
       <div class="red" style="margin-top:10px"><button type="button" class="btn" id="skriptaSlikeZatvori">Zatvori</button></div>
     </div>
     <div id="skriptaMost" class="slike" hidden>
       <h3 id="skriptaMostNaslov" style="margin-top:0">Dopuna sa interneta</h3>
-      <p class="note" style="margin-top:0">Aplikacija u Claude-u ne može na internet, a Claude u četu može. Zato ide u tri koraka:</p>
-      <ol class="koraci">
-        <li>Kopiraj poruku: u njoj su pitanja, odgovori iz gradiva i oblik u kom Claude treba da odgovori.</li>
-        <li>Otvori novi Claude čet, uključi pretragu interneta (Web search) i nalepi poruku. Claude pretraži internet i napiše dopune sa izvorima.</li>
-        <li>Kopiraj ceo Claude-ov odgovor i nalepi ga ispod. Dopune ulaze u skriptu u zelenom okviru, sa izvorima.</li>
-      </ol>
+      <p class="note" style="margin-top:0">Nalepi poruku u Claude čet sa uključenom pretragom interneta, pa njegov odgovor vrati ovde.</p>
       <div class="red">
         <button type="button" class="btn plava" id="mostKopiraj">1. Kopiraj poruku</button>
         <a class="btn" id="mostCet" href="https://claude.ai/new" target="_blank" rel="noopener">2. Otvori Claude čet</a>
       </div>
       <details id="mostPorukaDetalji">
-        <summary>Prikaži poruku (ako kopiranje ne radi)</summary>
+        <summary>Prikaži poruku</summary>
         <textarea id="mostPoruka" class="tekst" readonly></textarea>
       </details>
-      <label class="f" style="margin-top:12px">3. Claude-ov odgovor iz četa
-        <textarea id="mostOdgovor" rows="5" spellcheck="false" placeholder="Nalepi ovde ceo odgovor, sa JSON blokom na kraju"></textarea>
+      <label class="f" style="margin-top:12px">3. Odgovor iz četa
+        <textarea id="mostOdgovor" rows="5" spellcheck="false" placeholder="Nalepi ceo odgovor"></textarea>
       </label>
       <div class="red" style="margin-top:10px">
         <button type="button" class="btn zelena" id="mostUbaci">Ubaci u skriptu</button>
@@ -186,8 +177,8 @@
       </div>
     </div>
     <div id="skriptaForma">
-      <h3>Nova skripta</h3>
-      <p class="note" id="skriptaBezPitanja" style="margin-top:0" hidden>Prvo dodaj ispitna pitanja (korak 2).</p>
+      <p class="note" id="skriptaBezPitanja" hidden>Prvo dodaj ispitna pitanja.</p>
+      <div id="skriptaPolja">
       <div class="red">
         <label class="f">Ispitna pitanja
           <select id="skriptaSkup"></select>
@@ -196,21 +187,24 @@
           <input type="text" id="skriptaNaziv" autocomplete="off">
         </label>
       </div>
-      <h3>Gradivo iz kog se odgovara</h3>
+      <h3>Gradivo</h3>
       <ul class="poglavlja" id="skriptaGradivo"></ul>
       <p class="note" id="skriptaGradivoNapomena"></p>
-      <p class="note">Model je isti kao u koraku 1. Claude prvo pročita gradivo i izdvoji beleške za pitanja (jedna poruka na svakih oko 16.000 tokena gradiva), pa napiše odgovore (jedna poruka po pitanju). Ako se dostigne ograničenje, urađeno ostaje i kasnije se nastavlja.</p>
       <div class="red" style="margin-top:12px"><button type="button" class="btn tirkizna" id="napraviSkriptu">Napravi skriptu</button></div>
+      </div>
     </div>
     <progress id="skriptaNapredak" hidden></progress>
     <div id="skriptaPoruka" class="msg" hidden></div>
     <button type="button" class="btn crvena" id="skriptaOtkazi" style="margin-top:8px" hidden>Otkaži</button>
-  </section>
+    </div>
+  </details>
 
-  <section class="card" data-boja="zelena">
-    <h2><span class="step">4</span>Špilovi</h2>
-    <div id="gostNapomena" class="msg warn" style="margin-bottom:14px" hidden>Koristiš aplikaciju kao gost: špilovi, napredak, gradivo i ispitna pitanja se čuvaju samo u ovom browseru, na ovom uređaju, i ne zauzimaju ničiji Claude nalog. Browser ume da ih obriše (naročito na iPhone-u), zato povremeno sačuvaj rezervnu kopiju; ona služi i za prenos na drugi uređaj.</div>
-    <div id="vlasnikNapomena" class="msg" style="margin-bottom:14px" hidden>Ti si vlasnik aplikacije: tvoje gradivo, ispitna pitanja i špilovi (bez tvog napretka u učenju) vidljivi su svima kojima podeliš aplikaciju. Oni mogu da ih koriste i dodaju sebi, ali ne i da ih menjaju; ono što oni dodaju vide samo oni.</div>
+  <details class="panel" id="panelSpilovi" data-boja="zelena">
+    <summary><span class="step">4</span>Špilovi <span class="broj" id="brojSpilova"></span></summary>
+    <div class="sadrzaj">
+    <p class="opis">Uči i uređuj kartice; izvoz u CSV (Anki, Quizlet) i rezervna kopija svega.</p>
+    <div id="gostNapomena" class="msg warn" hidden>Sve se čuva samo u ovom browseru. Povremeno sačuvaj rezervnu kopiju.</div>
+    <div id="vlasnikNapomena" class="msg" hidden>Tvoje gradivo, pitanja, skripte i špilovi (bez napretka) vide svi kojima podeliš aplikaciju.</div>
     <div id="odVlasnika" hidden>
       <h3 style="margin-top:0">Od vlasnika aplikacije</h3>
       <ul class="spilovi" id="odVlasnikaLista"></ul>
@@ -223,13 +217,13 @@
       <label class="filebtn">Vrati iz kopije<input type="file" id="kopijaUvoz" accept=".json,application/json"></label>
     </div>
     <details id="kopijaNalepi">
-      <summary>Vrati iz kopije nalepljenog teksta</summary>
-      <textarea id="kopijaTekst" rows="4" spellcheck="false" placeholder="Nalepi ovde tekst rezervne kopije"></textarea>
+      <summary>Vrati iz nalepljenog teksta</summary>
+      <textarea id="kopijaTekst" rows="4" spellcheck="false" placeholder="Nalepi tekst rezervne kopije"></textarea>
       <div class="red" style="margin-top:8px"><button type="button" class="btn" id="kopijaVrati">Vrati</button></div>
     </details>
-    <p class="note" id="cuvanjeNapomena">Kartice i napredak se čuvaju na tvom Claude nalogu, pa su isti na svakom uređaju; ne vidi ih niko drugi. Izvoz u CSV (pitanje;odgovor) služi za prenos u Anki ili Quizlet, a rezervna kopija čuva sve: špilove sa napretkom, gradivo, ispitna pitanja i skripte.</p>
     <div id="spiloviPoruka" class="msg" hidden></div>
-  </section>
+    </div>
+  </details>
 
   <section class="card" id="izmena" data-boja="narandzasta" hidden>
     <h2 id="izmenaNaslov">Kartice</h2>

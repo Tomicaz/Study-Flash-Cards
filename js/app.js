@@ -65,18 +65,14 @@ async function pokreni() {
   $('preuzmiTekst').hidden = !downloads;
   $('gostNapomena').hidden = !gost;
   $('vlasnikNapomena').hidden = !jeVlasnik();
-  if (jeVlasnik()) {
-    $('gradivoNapomena').textContent = 'Sređen tekst svakog učitanog PDF-a se čuva ovde, na tvom Claude nalogu, i vide ga svi kojima podeliš aplikaciju.';
-    $('cuvanjeNapomena').textContent = 'Kartice i napredak se čuvaju na tvom Claude nalogu, pa su isti na svakom uređaju. Kartice (bez napretka) vide i oni kojima podeliš aplikaciju. Izvoz u CSV (pitanje;odgovor) služi za prenos u Anki ili Quizlet, a rezervna kopija čuva sve: špilove sa napretkom, gradivo, ispitna pitanja i skripte.';
-  }
-  if (gost) {
-    $('gradivoNapomena').textContent = 'Sređen tekst svakog PDF-a koji učitaš čuva se ovde, samo u ovom browseru; vidiš ga samo ti.';
-    $('cuvanjeNapomena').textContent = 'Kartice i napredak se čuvaju samo u ovom browseru; ne vidi ih niko drugi. Izvoz u CSV (pitanje;odgovor) služi za prenos u Anki ili Quizlet, a rezervna kopija čuva sve: špilove sa napretkom, gradivo, ispitna pitanja i skripte.';
-  }
   if (!sample) poruka($('pdfPoruka'), 'Claude nije dostupan u ovom prikazu, pa se kartice ne mogu praviti. Učenje i uvoz CSV-a rade.', 'warn');
   prikaziSpilove();
   osveziDugme();
+  // Otvorena je jedna kartica (kartice.js): Špilovi kad ih ima, inače Gradivo.
+  (sviSpilovi().length || deljeniSpiskovi().length ? $('panelSpilovi') : $('panelGradivo')).open = true;
 }
+
+const brojU = (id, n) => { $(id).textContent = n ? `(${broj(n)})` : ''; };
 
 function vanClaudea() {
   $('veza').hidden = false;
@@ -171,7 +167,7 @@ function otvoriTekst(tekst, opis) {
     poglavlja: poglavlja(tekst).map(p => ({ ...p, otisak: otisak(p.tekst) })) };
   $('pdfIme').textContent = opis.ime;
   $('pdfIme').classList.remove('prazno');
-  poruka($('pdfPoruka'), opis.upozorenje || 'Tekst je spreman za slanje.', opis.upozorenje ? 'warn' : 'ok');
+  poruka($('pdfPoruka'), opis.upozorenje || '', 'warn');
   $('brStrana').textContent = broj(opis.brojStrana);
   $('ustedeno').textContent = `${opis.usteda}% manje od sirovog teksta`;
   $('izbaceno').hidden = !opis.izbaceno.length;
@@ -192,7 +188,8 @@ function otvoriTekst(tekst, opis) {
 function prikaziGradivo() {
   formaSkripte();
   const lista = svoGradivo();
-  $('gradivo').hidden = !lista.length;
+  $('gradivoLista').hidden = !lista.length;
+  brojU('brojGradiva', lista.length);
   $('gradivoLista').replaceChildren(...lista.map(g => {
     const li = document.createElement('li');
     li.className = 'stavka';
@@ -508,6 +505,7 @@ $('izborSkupa').addEventListener('change', () => {
 function prikaziSkupove() {
   osveziIzborSkupa();
   formaSkripte();
+  brojU('brojSkupova', sviSkupovi().length);
   $('skupoviLista').replaceChildren(...sviSkupovi().map(sk => {
     const li = document.createElement('li');
     li.className = 'stavka';
@@ -629,6 +627,7 @@ function formaSkripte() {
   $('skriptaSkup').replaceChildren(...skupovi.map(sk => new Option(`${sk.naziv} (${broj(sk.pitanja.length)})`, sk.id)));
   $('skriptaSkup').value = nadjiSkup(bio) ? bio : (nadjiSkup(poslednjiSkup) ? poslednjiSkup : skupovi[0]?.id || '');
   $('skriptaBezPitanja').hidden = !!skupovi.length;
+  $('skriptaPolja').hidden = !skupovi.length;
   const skup = nadjiSkup($('skriptaSkup').value);
   const gradivo = svoGradivo();
   const predlog = new Set(gradivo.filter(g => skup?.predmet && predmetGradiva(g) === skup.predmet).map(g => g.id));
@@ -652,8 +651,8 @@ const izabranoGradivoSkripte = () => [...$('skriptaGradivo').querySelectorAll('i
 function osveziSkriptuDugme() {
   const n = izabranoGradivoSkripte().length;
   $('skriptaGradivoNapomena').textContent = !svoGradivo().length
-    ? 'Nema sačuvanog gradiva: učitaj PDF u koraku 1. Bez gradiva svi odgovori su iz Claude-ovog znanja.'
-    : n ? '' : 'Nije izabrano gradivo: svi odgovori biće iz Claude-ovog znanja (označeni).';
+    ? 'Nema gradiva (učitaj PDF u kartici Gradivo): svi odgovori biće iz Claude-ovog znanja.'
+    : n ? '' : 'Bez gradiva svi odgovori su iz Claude-ovog znanja.';
   $('napraviSkriptu').disabled = !sample || !spremno || !!skriptaKontroler || !nadjiSkup($('skriptaSkup').value);
 }
 $('skriptaSkup').addEventListener('change', () => { gradivoSkripteRucno = null; formaSkripte(); });
@@ -782,6 +781,7 @@ async function radiSkriptu(sk) {
 
 function prikaziSkripte() {
   if (!spremno) return;
+  brojU('brojSkripti', sveSkripte().length);
   $('skripteLista').replaceChildren(...sveSkripte().map(sk => {
     const li = document.createElement('li');
     li.className = 'stavka';
@@ -972,6 +972,7 @@ function prikaziSpilove() {
   prikaziGradivo();   // predmet gradiva dolazi iz njegovih špilova
   $('predmetiLista').replaceChildren(...predmeti().map(p => new Option(p)));
   const spilovi = sviSpilovi();
+  brojU('brojSpilova', spilovi.length);
   const lista = $('spilovi');
   lista.replaceChildren();
   prikaziDeljeneSpilove();
