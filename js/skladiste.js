@@ -4,6 +4,8 @@
 // browseru (lokalna-baza.js): ne zauzima bazu vlasnika i ostaje samo na tom uređaju.
 //
 // Špil:     data/users/<id>/<spilId>                 { naziv, predmet, napravljen, izvor }
+//           izvor (špil iz skripte): { skripta: { id, naziv }, grupe: [{ pitanja: [br…] }], delova, gotovo, preskoceno: [br…] };
+//           stari špilovi imaju izvor.pdf (iz PDF-a) i izvor.pitanja (iz ispitnih pitanja), ili null (uvoz CSV-a).
 // Kartice:  data/users/<id>/<spilId>/kartice/<n>     { kartice: { <idKartice>: { r, pitanje, odgovor, ef, … } } }
 // Predmeti: data/users/<id>/podesavanja              { predmeti: [naziv…] } (svi ikad uneti, i kad špila više nema)
 // Gradivo:  data/users/<id>/gradivo/knjige/<otisak PDF-a>          { ime, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }
@@ -253,7 +255,7 @@ function zapamtiPredmet(predmet) {
   return upisi(podesavanjaRef(), () => podesavanjaRef().set({ predmeti: lista }));
 }
 
-// Novi špil (odmah u memoriji, upis u pozadini). izvor: podaci za nastavak pravljenja iz PDF-a, ili null.
+// Novi špil (odmah u memoriji, upis u pozadini). izvor: podaci za nastavak pravljenja iz skripte, ili null.
 export function napraviSpil(naziv, { predmet = '', izvor = null, id = crypto.randomUUID?.() || String(Date.now()), napravljen = Date.now() } = {}) {
   const spil = { id, naziv, predmet, napravljen, izvor, kartice: [] };
   spilovi.unshift(spil);

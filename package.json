@@ -2,7 +2,7 @@
   "name": "study-flash-cards",
   "private": true,
   "type": "module",
-  "description": "Fleš kartice iz OCR-ovanog PDF-a: tekst se sređuje u browseru, Claude pravi kartice, učenje sa ponavljanjem u razmacima.",
+  "description": "Skripte za ispit iz jedne ili više knjiga (PDF) i fleš kartice iz skripti, uz Claude; učenje sa ponavljanjem u razmacima.",
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "test:brzo": "node --test test/tekst.test.mjs test/ucenje.test.mjs"

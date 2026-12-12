@@ -17,7 +17,7 @@
 <header class="top"><div class="wrap">
   <div>
     <h1>Fleš kartice iz PDF-a</h1>
-    <p>Kartice i skripte za ispit iz tvojih PDF-ova, uz Claude.</p>
+    <p>Skripte za ispit iz tvojih knjiga i kartice iz skripti, uz Claude.</p>
   </div>
   <div class="prikaz">
     <label class="prekidac"><input type="checkbox" id="temaPrekidac" role="switch"><span class="klizac" aria-hidden="true"></span>Tamna tema</label>
@@ -54,70 +54,20 @@
   <details class="panel" id="panelGradivo" data-boja="plava">
     <summary><span class="step">1</span>Gradivo <span class="broj" id="brojGradiva"></span></summary>
     <div class="sadrzaj">
-    <p class="opis">Učitaj PDF skripte ili knjige, izaberi poglavlja i napravi kartice.</p>
+    <p class="opis">Knjige i skripte u PDF-u. Iz njih se pravi skripta za ispit.</p>
     <ul class="spilovi" id="gradivoLista"></ul>
-    <div id="gradivoPoruka" class="msg" hidden></div>
     <div class="red">
-      <label class="filebtn plava" id="pdfDugme">Učitaj PDF<input type="file" id="pdf" accept="application/pdf,.pdf"></label>
-      <span id="pdfIme" class="prazno">Nije izabran fajl.</span>
+      <label class="filebtn plava">Učitaj PDF<input type="file" id="pdf" accept="application/pdf,.pdf"></label>
     </div>
     <progress id="citanjeNapredak" hidden></progress>
     <div id="pdfPoruka" class="msg" hidden></div>
-    <div id="pdfRezultat" hidden>
-      <p class="note"><b id="brStrana"></b> str. · <b id="brDelova"></b> delova · <span id="brTokena"></span> tokena (<span id="ustedeno"></span>)</p>
-      <p class="note" id="izbaceno" hidden></p>
-      <div id="izborPoglavlja" hidden>
-        <h3>Poglavlja</h3>
-        <div class="red">
-          <button type="button" class="btn" id="svaPoglavlja">Sva</button>
-          <button type="button" class="btn" id="nijednoPoglavlje">Nijedno</button>
-          <span class="note" id="izabranoPoglavlja" style="margin:0"></span>
-        </div>
-        <p class="note" id="skrivenaPoglavlja" hidden><span id="skrivenaPoglavljaTekst"></span> <button type="button" class="veza" id="prikaziSkrivena">Prikaži ih</button></p>
-        <ul class="poglavlja" id="poglavlja"></ul>
-      </div>
-      <div class="red" style="margin-top:12px">
-        <label class="f">Kartice iz
-          <select id="izborSkupa"></select>
-        </label>
-        <label class="f" id="gustinaPolje">Koliko kartica
-          <select id="gustina">
-            <option value="malo">Malo: samo najvažnije</option>
-            <option value="srednje" selected>Srednje: svi važni pojmovi</option>
-            <option value="mnogo">Mnogo: skoro sve za ispit</option>
-          </select>
-        </label>
-        <label class="f">Model
-          <select id="model"></select>
-        </label>
-        <label class="f">Predmet
-          <input type="text" id="predmet" list="predmetiLista" autocomplete="off" placeholder="npr. Biologija">
-        </label>
-        <label class="f">Naziv špila
-          <input type="text" id="nazivSpila">
-        </label>
-      </div>
-      <div class="red" style="margin-top:12px">
-        <button type="button" class="btn zelena" id="napravi">Napravi kartice</button>
-        <button type="button" class="btn plava" id="nastavi" hidden>Nastavi</button>
-      </div>
-      <details>
-        <summary>Sređen tekst</summary>
-        <textarea class="tekst" id="ocistenTekst" readonly></textarea>
-        <div class="red" style="margin-top:8px"><button type="button" class="btn" id="preuzmiTekst">Preuzmi kao .txt</button></div>
-      </details>
-    </div>
-    <!-- Van rezultata čitanja: pravljenje kartica ostaje vidljivo i kad se dok traje izabere drugi PDF. -->
-    <progress id="pravljenjeNapredak" hidden></progress>
-    <div id="pravljenjePoruka" class="msg" hidden></div>
-    <button type="button" class="btn crvena" id="otkazi" style="margin-top:8px" hidden>Otkaži pravljenje</button>
     </div>
   </details>
 
   <details class="panel" id="ispitna" data-boja="ljubicasta">
     <summary><span class="step">2</span>Ispitna pitanja <span class="broj" id="brojSkupova"></span></summary>
     <div class="sadrzaj">
-    <p class="opis">Pitanja sa ispita: kartice i skripta se prave samo za njih, a odgovori se traže u gradivu.</p>
+    <p class="opis">Pitanja sa ispita. Za njih se pravi skripta, a iz skripte kartice.</p>
     <ul class="spilovi" id="skupoviLista"></ul>
     <div class="red">
       <label class="filebtn ljubicasta">Dodaj iz fajla<input type="file" id="pitanjaFajl" multiple accept=".pdf,.docx,.doc,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*"></label>
@@ -149,7 +99,7 @@
   <details class="panel" id="skriptaOdeljak" data-boja="tirkizna">
     <summary><span class="step">3</span>Skripta za ispit <span class="broj" id="brojSkripti"></span></summary>
     <div class="sadrzaj">
-    <p class="opis">Celi odgovori na ispitna pitanja iz gradiva, kao uređen PDF.</p>
+    <p class="opis">Celi odgovori na ispitna pitanja iz jedne ili više knjiga, kao PDF. Iz gotove skripte se prave kartice.</p>
     <ul class="spilovi" id="skripteLista"></ul>
     <div id="skriptaSlike" class="slike" hidden>
       <h3 id="skriptaSlikeNaslov" style="margin-top:0">Slike</h3>
@@ -177,17 +127,20 @@
       </div>
     </div>
     <div id="skriptaForma">
-      <p class="note" id="skriptaBezPitanja" hidden>Prvo dodaj ispitna pitanja.</p>
-      <div id="skriptaPolja">
       <div class="red">
-        <label class="f">Ispitna pitanja
+        <label class="f polje-skripte">Ispitna pitanja
           <select id="skriptaSkup"></select>
         </label>
-        <label class="f">Naziv skripte
+        <label class="f polje-skripte">Naziv skripte
           <input type="text" id="skriptaNaziv" autocomplete="off">
         </label>
+        <label class="f">Model (za skripte i kartice)
+          <select id="model"></select>
+        </label>
       </div>
-      <h3>Gradivo</h3>
+      <p class="note" id="skriptaBezPitanja" hidden>Za novu skriptu prvo dodaj ispitna pitanja.</p>
+      <div id="skriptaPolja">
+      <h3>Knjige (može više)</h3>
       <ul class="poglavlja" id="skriptaGradivo"></ul>
       <p class="note" id="skriptaGradivoNapomena"></p>
       <div class="red" style="margin-top:12px"><button type="button" class="btn tirkizna" id="napraviSkriptu">Napravi skriptu</button></div>
@@ -211,7 +164,7 @@
       <h3>Moji špilovi</h3>
     </div>
     <ul class="spilovi" id="spilovi"></ul>
-    <div class="red" style="margin-top:12px">
+    <div class="red">
       <label class="filebtn">Uvezi CSV<input type="file" id="uvozCsv" accept=".csv,.tsv,.txt,text/csv"></label>
       <button type="button" class="btn" id="kopijaIzvoz">Rezervna kopija</button>
       <label class="filebtn">Vrati iz kopije<input type="file" id="kopijaUvoz" accept=".json,application/json"></label>

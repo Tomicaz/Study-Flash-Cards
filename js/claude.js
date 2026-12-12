@@ -1,57 +1,10 @@
-// Pravljenje kartica preko Claude-a, na nalogu onoga ko koristi aplikaciju (Claude Pro, Max, Team…): aplikacija radi
-// kao artifakt na claude.ai i pita Claude-a kroz mogućnost „sample“. Nema API ključa ni plaćanja po tokenu; troši se
-// ograničenje korišćenja tog naloga, kao poruke u četu.
-
-export const GUSTINE = {
-  malo: 'Napravi samo kartice za najvažnije pojmove i zaključke: otprilike jednu karticu na 400 reči teksta.',
-  srednje: 'Napravi kartice za sve važne pojmove, definicije, činjenice i odnose: otprilike jednu karticu na 200 reči teksta.',
-  mnogo: 'Napravi detaljne kartice koje pokrivaju gotovo sve što bi moglo da bude na ispitu: otprilike jednu karticu na 100 reči teksta.',
-};
-
-const UPUTSTVO = `Praviš fleš kartice za učenje iz dela udžbenika ili skripte koji ti korisnik pošalje.
-Tekst je dobijen iz PDF-a: naslovi počinju sa „## “, a svaki red je jedan pasus. Moguće su sitne greške OCR-a; ispravi ih u karticama.
-
-Pravila za kartice:
-- Jezik i pismo kartica su isti kao u tekstu (latinica ostaje latinica, ćirilica ćirilica).
-- Jedna kartica proverava jednu stvar. Pitanje je jasno i samo za sebe, bez „prema tekstu“ ili „u ovom poglavlju“.
-- Odgovor je kratak: reč, pojam, broj, formula ili najviše dve rečenice. Duže nabrajanje podeli na više kartica.
-- Prednost imaju razumevanje, uzroci, posledice, poređenja i primena, a ne sitnice kao godine izdanja ili imena autora knjige.
-- Koristi samo ono što piše u tekstu. Ne dodaj činjenice kojih u tekstu nema.
-- Preskoči sadržaj, predgovor, spiskove literature, zahvalnice i ostale delove bez gradiva. Ako u delu nema gradiva, vrati prazan spisak.
-- Formule piši običnim tekstom (npr. E = m·c², a² + b² = c²).`;
-
-// Kad korisnik ima ispitna pitanja: kartice samo za njih, a odgovori samo iz poslatog dela gradiva.
-const UPUTSTVO_PITANJA = `Praviš fleš kartice za učenje za ispit. Korisnik ti šalje spisak ispitnih pitanja koja će sigurno biti na ispitu i jedan deo udžbenika ili skripte.
-Tekst je dobijen iz PDF-a: naslovi počinju sa „## “, a svaki red je jedan pasus. Moguće su sitne greške OCR-a; ispravi ih u karticama.
-
-Pravila:
-- Za svako ispitno pitanje na koje ovaj deo teksta daje odgovor, ceo ili delimičan, napravi kartice. Pitanja na koja ovaj deo ne odgovara preskoči: na njih odgovaraju drugi delovi.
-- Odgovor uzimaj isključivo iz ovog teksta. Ne dodaj ništa što u tekstu ne piše, ni iz opšteg znanja.
-- Ako je odgovor kratak (do dve rečenice), napravi jednu karticu sa ispitnim pitanjem kakvo jeste.
-- Ako je odgovor dug, podeli ga na više kartica: svaka ima uže pitanje koje proverava jedan deo odgovora (npr. „Šta je …?“, „Koja su tri … ?“, „Zašto …?“) i kratak odgovor, a sve kartice tog pitanja zajedno pokrivaju ceo odgovor iz teksta. Uže pitanje je jasno i samo za sebe, bez „prema tekstu“.
-- Uz svaku karticu navedi broj ispitnog pitanja na koje se odnosi (polje „br“).
-- Za svako pitanje na koje odgovaraš napiši i ceo odgovor iz ovog teksta (polje „odgovori“): povezan tekst kakav bi se izgovorio na ispitu, sa svim što ovaj deo teksta kaže o tom pitanju, bez skraćivanja na natuknice. Pasuse odvoji praznim redom.
-- Jezik i pismo kartica su isti kao u tekstu (latinica ostaje latinica, ćirilica ćirilica).
-- Formule piši običnim tekstom (npr. E = m·c², a² + b² = c²).`;
+// Sve što aplikacija traži od Claude-a (skripta za ispit, kartice iz skripte, izdvajanje ispitnih pitanja), na nalogu
+// onoga ko koristi aplikaciju (Claude Pro, Max, Team…): aplikacija radi kao artifakt na claude.ai i pita Claude-a kroz
+// mogućnost „sample“. Nema API ključa ni plaćanja po tokenu; troši se ograničenje korišćenja tog naloga, kao poruke u četu.
 
 export class GreskaClaude extends Error {
   constructor(poruka, { kraj = false } = {}) { super(poruka); this.kraj = kraj; }   // kraj: ne nastavlja se sa ostalim delovima
 }
-
-const FORMAT = `Odgovori samo JSON objektom, bez drugog teksta, ovog oblika:
-{"kartice": [{"pitanje": "…", "odgovor": "…"}]}`;
-const FORMAT_PITANJA = `Odgovori samo JSON objektom, bez drugog teksta, ovog oblika (prazni spiskovi ako ovaj deo ne odgovara ni na jedno pitanje):
-{"odgovori": [{"br": 1, "odgovor": "…"}], "kartice": [{"br": 1, "pitanje": "…", "odgovor": "…"}]}`;
-
-// Pitanja na koja gradivo nije dalo odgovor: Claude odgovara iz opšteg znanja (internet mu nije dostupan iz aplikacije).
-const UPUTSTVO_DOPUNA = `Praviš fleš kartice za učenje za ispit. Za ispitna pitanja ispod korisnikovo gradivo (udžbenik ili skripta) nije dalo odgovor, pa odgovaraš iz svog znanja.
-Pravila:
-- Odgovor je tačan, stručan i na nivou studija, onakav kakav se očekuje na ispitu. Ne izmišljaj: ako pitanje zavisi od određenog udžbenika, profesora ili nije jasno, napiši najverovatnije tumačenje i to jednom rečenicom naglasi u odgovoru.
-- Ceo odgovor (polje „odgovori“): povezan tekst kakav bi se izgovorio na ispitu, pasusi odvojeni praznim redom.
-- Kartice: ako je odgovor kratak (do dve rečenice), jedna kartica sa ispitnim pitanjem; ako je dug, više kartica sa užim pitanjima koje zajedno pokrivaju ceo odgovor. Uz svaku karticu broj ispitnog pitanja (polje „br“).
-- Jezik i pismo isti kao u pitanju (latinica ostaje latinica, ćirilica ćirilica). Formule običnim tekstom.
-Odgovori samo JSON objektom, bez drugog teksta:
-{"odgovori": [{"br": 1, "odgovor": "…"}], "kartice": [{"br": 1, "pitanje": "…", "odgovor": "…"}]}`;
 
 const tekstDela = (deo, izvor) => `Izvor: ${izvor}${deo.naslov ? `\nPoglavlje: ${deo.naslov}` : ''}
 
@@ -59,30 +12,11 @@ const tekstDela = (deo, izvor) => `Izvor: ${izvor}${deo.naslov ? `\nPoglavlje: $
 ${deo.tekst}
 </tekst>`;
 
-// pitanja: spisak ispitnih pitanja, ili null za kartice iz celog teksta.
-export const prompt = ({ gustina, deo, izvor, pitanja }) => pitanja?.length
-  ? `${UPUTSTVO_PITANJA}
-
-${FORMAT_PITANJA}
-
-<ispitna_pitanja>
-${pitanja.map((p, i) => `${i + 1}. ${p}`).join('\n')}
-</ispitna_pitanja>
-
-${tekstDela(deo, izvor)}`
-  : `${UPUTSTVO}
-
-${GUSTINE[gustina] || GUSTINE.srednje}
-
-${FORMAT}
-
-${tekstDela(deo, izvor)}`;
-
 // Modeli koje korisnik bira. Nivo (tier) je rezerva: ako izabrani model nije dostupan na nalogu, Claude odgovara modelom
 // tog nivoa, bez greške. Haiku je podrazumevani: najbrži i najmanje troši ograničenje korišćenja.
 export const MODELI = [
   { id: 'claude-haiku-5-5', nivo: 'quick', ime: 'Claude Haiku 5.5', opis: 'najbrži, najmanje troši' },
-  { id: 'claude-sonnet-5-5', nivo: 'default', ime: 'Claude Sonnet 5.5', opis: 'bolje kartice' },
+  { id: 'claude-sonnet-5-5', nivo: 'default', ime: 'Claude Sonnet 5.5', opis: 'bolje' },
   { id: 'claude-opus-5-5', nivo: 'complex', ime: 'Claude Opus 5.5', opis: 'najbolje, najviše troši' },
 ];
 export const model = id => MODELI.find(m => m.id === id) || MODELI[0];
@@ -98,43 +32,6 @@ async function pitaj(sample, tekst, { modelId, signal, slike }) {
     throw prevedi(e);
   }
   return { json: rez.truncated ? null : izJsona(rez.text), izabraniModel: rez.modelApplied === m.id, skraceno: !!rez.truncated };
-}
-
-// Jedan deo teksta → { kartice: [{ pitanje, odgovor, br? }], odgovori: [{ br, odgovor }], izabraniModel }. Sa ispitnim
-// pitanjima kartice i celi odgovori nose broj pitanja (br, od 1); oni sa brojem van spiska se odbacuju.
-export async function karticeZaDeo(sample, { modelId, gustina, deo, izvor, pitanja, signal }) {
-  const { json, izabraniModel } = await pitaj(sample, prompt({ gustina, deo, izvor, pitanja }), { modelId, signal });
-  return { ...procitajKartice(json, pitanja?.length || 0), izabraniModel };
-}
-
-// Ispitna pitanja bez odgovora u gradivu ([{ br, tekst }]) → odgovori iz Claude-ovog znanja, u istom obliku.
-export async function dopuniOdgovore(sample, { modelId, pitanja, brojPitanja, signal }) {
-  const spisak = pitanja.map(p => `${p.br}. ${p.tekst}`).join('\n');
-  const upit = `${UPUTSTVO_DOPUNA}\n\n<ispitna_pitanja_bez_odgovora>\n${spisak}\n</ispitna_pitanja_bez_odgovora>`;
-  const { json, izabraniModel } = await pitaj(sample, upit, { modelId, signal });
-  const dozvoljeni = new Set(pitanja.map(p => p.br));
-  const rez = procitajKartice(json, brojPitanja);
-  return {
-    kartice: rez.kartice.filter(k => dozvoljeni.has(k.br)),
-    odgovori: rez.odgovori.filter(o => dozvoljeni.has(o.br)),
-    izabraniModel,
-  };
-}
-
-// JSON odgovora → kartice (i celi odgovori kad ima ispitnih pitanja: brojPitanja > 0).
-function procitajKartice(json, brojPitanja) {
-  const kartice = Array.isArray(json) ? json : json?.kartice;
-  if (!Array.isArray(kartice)) throw new GreskaClaude('Claude je vratio neispravan odgovor za ovaj deo. Deo je preskočen.');
-  const brOk = br => Number.isInteger(br) && br >= 1 && br <= brojPitanja;
-  return {
-    kartice: kartice
-      .filter(k => k && typeof k.pitanje === 'string' && typeof k.odgovor === 'string' && k.pitanje.trim() && k.odgovor.trim())
-      .map(k => brojPitanja ? { pitanje: k.pitanje.trim(), odgovor: k.odgovor.trim(), br: Number(k.br) } : { pitanje: k.pitanje.trim(), odgovor: k.odgovor.trim() })
-      .filter(k => !brojPitanja || brOk(k.br)),
-    odgovori: !brojPitanja || !Array.isArray(json?.odgovori) ? [] : json.odgovori
-      .filter(o => o && typeof o.odgovor === 'string' && o.odgovor.trim() && brOk(Number(o.br)))
-      .map(o => ({ br: Number(o.br), odgovor: o.odgovor.trim() })),
-  };
 }
 
 // ---------- Skripta za ispit ----------
@@ -226,6 +123,46 @@ ${beleske.join('\n\n')}
     dopuna: van ? '' : tekst(json.dopuna),
     slika: slikaDozvoljena && s && tekst(s.opis) && tekst(s.pretraga) ? { opis: tekst(s.opis), pretraga: tekst(s.pretraga) } : null,
     van, izabraniModel,
+  };
+}
+
+// ---------- Kartice iz skripte ----------
+// Kartice se prave samo iz gotove skripte: iz celih odgovora, ne iz knjige. Dug odgovor postaje više kartica sa užim
+// pitanjima. Kartica iz dela odgovora koji nije iz gradiva (dopuna iz Claude-ovog znanja, sa interneta) je označena.
+
+const UPUTSTVO_KARTICE = `Praviš fleš kartice za učenje za ispit iz skripte: za svako ispitno pitanje dobijaš njegov ceo odgovor.
+Pravila:
+- Kartice zajedno pokrivaju sve što je u odgovoru važno za ispit.
+- Ako je odgovor kratak (do dve rečenice), napravi jednu karticu sa ispitnim pitanjem kakvo jeste.
+- Ako je odgovor dug, podeli ga na više kartica: svaka ima uže pitanje koje proverava jedan deo odgovora (npr. „Šta je …?“, „Koja su tri …?“, „Zašto …?“) i kratak odgovor (pojam, broj, formula ili najviše dve rečenice). Uže pitanje je jasno i samo za sebe, bez „prema skripti“.
+- Koristi samo ono što piše u odgovoru, ništa iz svog znanja.
+- Uz svaku karticu navedi broj ispitnog pitanja (polje „br“). Kartica iz dela <dopuna> ili <sa_interneta> ima "van": true, ostale "van": false.
+- Jezik i pismo kartica isti kao u odgovoru (latinica ostaje latinica, ćirilica ćirilica). Formule običnim tekstom (npr. E = m·c²).
+Odgovori samo JSON objektom, bez drugog teksta:
+{"kartice": [{"br": 1, "pitanje": "…", "odgovor": "…", "van": false}]}`;
+
+// Odgovor iz skripte kao tekst za Claude-a; delovi koji nisu iz gradiva su u svojim oznakama.
+const tekstOdgovora = odg => [
+  odg.van ? `<dopuna>\n${odg.odgovor}\n</dopuna>` : odg.odgovor,
+  odg.dopuna && `<dopuna>\n${odg.dopuna}\n</dopuna>`,
+  odg.internet?.tekst && `<sa_interneta>\n${odg.internet.tekst}\n</sa_interneta>`,
+].filter(Boolean).join('\n\n');
+
+// Pitanja sa odgovorima iz skripte ([{ br, pitanje, odgovor }]) → { kartice: [{ br, pitanje, odgovor, van }], izabraniModel }.
+// Kartice sa brojem pitanja koje nije poslato se odbacuju.
+export async function karticeIzSkripte(sample, { modelId, stavke, signal }) {
+  const upit = `${UPUTSTVO_KARTICE}
+
+${stavke.map(s => `<pitanje br="${s.br}">\n${s.pitanje}\n</pitanje>\n<odgovor br="${s.br}">\n${tekstOdgovora(s.odgovor)}\n</odgovor>`).join('\n\n')}`;
+  const { json, izabraniModel } = await pitaj(sample, upit, { modelId, signal });
+  const lista = Array.isArray(json) ? json : json?.kartice;
+  if (!Array.isArray(lista)) throw new GreskaClaude('Claude je vratio neispravan odgovor za ovaj deo. Deo je preskočen.');
+  const poslata = new Set(stavke.map(s => s.br));
+  const tekst = v => typeof v === 'string' ? v.trim() : '';
+  return {
+    kartice: lista.filter(k => k && tekst(k.pitanje) && tekst(k.odgovor) && poslata.has(Number(k.br)))
+      .map(k => ({ br: Number(k.br), pitanje: tekst(k.pitanje), odgovor: tekst(k.odgovor), van: k.van === true })),
+    izabraniModel,
   };
 }
 
