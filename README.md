@@ -1,57 +1,70 @@
-# Fleš kartice iz PDF-a
+# Fleš kartice
 
-Aplikacija koja od OCR-ovane skripte ili knjige pravi fleš kartice za učenje. Radi **unutar Claude-a**, kao artifakt
-na claude.ai: kartice pravi Claude na nalogu onoga ko je koristi (Pro, Max, Team), bez API ključa i bez plaćanja po
-tokenu.
+Aplikacija za učenje za ispit. Od knjiga i skripti u PDF-u, uz ispitna pitanja, Claude pravi **skriptu za ispit** sa
+celim odgovorima (iz jedne ili više knjiga), a iz gotove skripte **fleš kartice** za učenje sa ponavljanjem u razmacima.
+Radi **unutar Claude-a**, kao artifakt na claude.ai: Claude radi na nalogu onoga ko koristi aplikaciju (Pro, Max,
+Team), bez API ključa i bez plaćanja po tokenu.
 
 **Aplikacija:** https://claude.ai/artifact/N6umLBzdTZfhj4DJY5Dm5S
 
-Strana ima četiri kartice na rasklapanje, kao u Fakturama: Gradivo, Ispitna pitanja, Skripta za ispit i Špilovi.
-Otvorena je jedna (na početku Špilovi, a dok njih nema Gradivo); naslov pokazuje koliko čega ima.
+```
+index.html          cela stranica: četiri kartice na rasklapanje (Gradivo, Ispitna pitanja, Skripta za ispit, Špilovi)
+css/stil.css        izgled (isti font, boje, dugmad, razmaci i tema kao aplikacije u repozitorijumu Fakture)
+js/app.js           tok: veza sa Claude-om → gradivo → ispitna pitanja → skripta → kartice iz skripte → učenje
+js/tekst.js         čitanje i sređivanje teksta iz PDF-a, provera OCR-a, podela na delove (bez DOM-a; testira se u Node-u)
+js/claude.js        modeli, uputstva Claude-u (beleške i odgovori skripte, kartice iz skripte, izdvajanje pitanja),
+                    poziv Claude-a (sample), čitanje JSON-a, poruke o greškama na srpskom
+js/fajlovi.js       ispitna pitanja iz fajla: tekst iz PDF/DOCX/TXT (DOCX bez biblioteke), slike i skeniran PDF kao slike
+js/ucenje.js        ponavljanje u razmacima (SM-2, kao Anki)
+js/skladiste.js     baza artifakta (db) ili browser (gost), CSV, rezervna kopija; opis baze na vrhu fajla
+js/lokalna-baza.js  baza u browseru (IndexedDB) za goste, isti interfejs kao db
+js/pdf-izvoz.js     PDF skripte za ispit, i PDF pitanja i odgovora za stare špilove iz ispitnih pitanja (jsPDF)
+js/most.js          dopuna skripte sa interneta preko Claude četa: poruka za čet i provera nalepljenog odgovora
+js/tema.js          svetla/tamna tema i veličina slova (preuzeto iz Faktura)
+js/kartice.js       kartice na rasklapanje (preuzeto iz Faktura): otvorena je jedna, naslov se lepi uz vrh
+lib/                pdf.js 3.11 (iz Faktura), jsPDF 4.2.1 (MIT)
+fontovi/            Atkinson Hyperlegible Next (OFL); DejaVu Sans za PDF, podskup (slobodna licenca, DejaVu-LICENSE.txt)
+test/               testovi; primeri/ su fajlovi za testove, alati/napravi_primere.py ih pravi
+```
 
-1. Korisnik učita PDF. Tekst se čita **u browseru** (pdf.js), bez slanja fajla bilo kome.
-2. Tekst se sređuje da troši što manje: uklanjaju se zaglavlja, podnožja, brojevi strana i tačkice iz sadržaja,
-   spajaju se reči rastavljene crticom i pasusi preko granice strane, ligature postaju obična slova, a naslovi dobijaju
-   „## “. Delovi bez gradiva (literatura, indeks, registar, sadržaj, spisak slika, o autoru…) se izbacuju i prijavljuju.
-   PDF bez tekstualnog sloja (sken bez OCR-a) se odbija, uz spisak praznih strana.
-   Sređen tekst se čuva u **gradivu** (privatno, na Claude nalogu korisnika), pa se sledeći put bira sa spiska, bez PDF-a.
-   Namerno nije na GitHub-u: aplikacija u Claude-u ne može da piše na GitHub, a ovaj repozitorijum je javan (knjige bi
-   bile dostupne svima).
-3. Bira se koja poglavlja (naslovi „## “) idu u kartice. Poglavlja istog PDF-a koja su već u nekom špilu se ne nude
-   (mogu da se prikažu), a kad se špil obriše, opet se nude. Broj delova, tokeni, tekst za slanje i predlog naziva
-   špila prate izbor. Uz špil se unosi predmet; uneti predmeti se pamte i nude sledeći put.
-4. Izabrani tekst se deli na delove od najviše ~8.000 tokena (po poglavljima kad je moguće; procena: 3 znaka po tokenu za
-   latinicu, 2 za ćirilicu). Svaki deo je jedna poruka Claude-u (mogućnost artifakta `sample`), koja vraća kartice kao
-   JSON. Troši se ograničenje korišćenja korisnikovog naloga, kao poruke u četu; prvi put Claude pita korisnika da li
-   dozvoljava aplikaciji da ga koristi.
-   Model se bira: Claude Haiku 5.5 (podrazumevano, najbrži i najmanje troši), Sonnet 5.5 ili Opus 5.5; izbor se pamti u
-   browseru. Ako izabrani model nije dostupan na nalogu, Claude odgovara modelom istog nivoa (`quick`, `default`,
-   `complex`), a aplikacija to javlja (`modelApplied`).
-   **Ispitna pitanja** (nije obavezno): skup pitanja se dodaje iz PDF-a, Word-a (.docx), teksta (.txt) ili slika
+Nema koraka izgradnje: aplikacija su baš ovi fajlovi. Svaki fajl počinje komentarom koji kaže šta je u njemu, a
+funkcije imaju komentar šta rade.
+
+## Tok
+
+Strana ima četiri kartice na rasklapanje, kao u Fakturama. Otvorena je jedna (na početku Gradivo, a kad ima špilova
+Špilovi); naslov pokazuje koliko čega ima.
+
+1. **Gradivo.** Korisnik učita PDF knjige ili skripte. Tekst se čita **u browseru** (pdf.js), bez slanja fajla bilo
+   kome, i sređuje da troši što manje: uklanjaju se zaglavlja, podnožja, brojevi strana i tačkice iz sadržaja, spajaju
+   se reči rastavljene crticom i pasusi preko granice strane, ligature postaju obična slova, a naslovi dobijaju „## “.
+   Delovi bez gradiva (literatura, indeks, registar, sadržaj, spisak slika, o autoru…) se izbacuju i prijavljuju. PDF
+   bez tekstualnog sloja (sken bez OCR-a) se odbija, uz spisak praznih strana. Sređen tekst se čuva u gradivu, pa se
+   posle bira sa spiska, bez PDF-a („Tekst“ ga preuzima). Namerno nije na GitHub-u: ovaj repozitorijum je javan.
+2. **Ispitna pitanja.** Skup pitanja se upisuje ili dodaje iz PDF-a, Word-a (.docx), teksta (.txt) ili slika
    (fotografija, sken; skeniran PDF se pretvara u slike). Claude izdvaja pitanja (sa slika ih i čita), korisnik ih
-   proverava i ispravlja (jedno po redu) i čuva, sa nazivom i predmetom. Kad je skup izabran („Kartice iz“), kartice se
-   prave samo za ta pitanja: svaki deo gradiva ide uz spisak pitanja, odgovori se uzimaju isključivo iz tog dela, dugi
-   odgovori se dele na više kartica sa užim pitanjima, kartice idu redom pitanja. Uz kartice Claude vraća i ceo
-   odgovor na svako pitanje (iz svakog dela gradiva koji ga pominje), koji se čuva u špilu. Za pitanja bez odgovora u
-   gradivu, posle svih delova, jedan poziv traži odgovor iz Claude-ovog znanja (internet aplikaciji u Claude-u nije
-   dostupan); te kartice i odgovori su označeni („nije iz gradiva, proveri“). Ako se taj korak prekine, „Dovrši“ ga
-   završava. **„Pitanja i odgovori (PDF)“** izvozi sva pitanja sa celim odgovorima (A4, DejaVu Sans: latinica i
-   ćirilica, broj strane, oznaka za odgovore van gradiva). Špil iz pitanja ne troši poglavlja. Bez skupa kartice se
-   prave iz celog izabranog gradiva.
-5. Posle svakog dela kartice i napredak („urađeno N od M delova“) su sačuvani. Ako se pravljenje prekine (ograničenje
-   korišćenja, otkazivanje, zatvorena strana), napravljene kartice ostaju, a kad se kasnije izabere **isti PDF**
-   (prepoznaje se po otisku teksta), dugme „Nastavi“ nastavlja od prvog neurađenog dela.
-6. Učenje sa ponavljanjem u razmacima (SM-2, kao Anki): Opet / Teško / Dobro / Lako, tastatura razmak i 1–4.
-   „Lako“ kao u Anki-ju: nova kartica za 4 dana, kasnije razmak × 1,3. „Teško“: razmak × 0,8.
-   Kartica sa odgovorom „Opet“ vraća se za 10 minuta; kad drugih nema, dolazi odmah (kao Anki „learn ahead“, 20 min).
-7. Špilovi su grupisani po predmetu i čuvaju se u bazi artifakta (`db`), u privatnom delu korisnika (`data/users/<id>/`): isti su na svakom
-   uređaju, a ne vidi ih niko drugi, ni vlasnik artifakta. Izvoz u CSV (`pitanje;odgovor`, kroz `downloads`) i uvoz
-   CSV-a, za rezervnu kopiju i za Anki/Quizlet.
+   proverava i ispravlja (jedno po redu) i čuva, sa nazivom i predmetom.
+3. **Skripta za ispit.** Bira se skup pitanja i **jedna ili više knjiga** iz gradiva (knjige istog predmeta su unapred
+   izabrane). Claude piše ceo odgovor na svako pitanje (vidi niže). Iz gotove skripte dugme **„Napravi kartice“** pravi
+   špil (vidi „Kartice iz skripte“).
+4. **Špilovi i učenje.** Špilovi su grupisani po predmetu. Učenje sa ponavljanjem u razmacima (SM-2, kao Anki): Opet /
+   Teško / Dobro / Lako, tastatura razmak i 1–4. „Lako“: nova kartica za 4 dana, kasnije razmak × 1,3. „Teško“: razmak
+   × 0,8. Kartica sa odgovorom „Opet“ vraća se za 10 minuta; kad drugih nema, dolazi odmah (kao Anki „learn ahead“,
+   20 min). Izvoz u CSV (`pitanje;odgovor`) i uvoz CSV-a, za rezervnu kopiju i za Anki/Quizlet.
+
+Svaka poruka Claude-u ide kroz mogućnost artifakta `sample` i troši ograničenje korišćenja korisnikovog naloga, kao
+poruke u četu; prvi put Claude pita korisnika da li dozvoljava aplikaciji da ga koristi. Model se bira: Claude Haiku 5.5
+(podrazumevano, najbrži i najmanje troši), Sonnet 5.5 ili Opus 5.5; izbor se pamti u browseru i važi za skripte i za
+kartice. Ako izabrani model nije dostupan na nalogu, Claude odgovara modelom istog nivoa (`quick`, `default`,
+`complex`), a aplikacija to javlja (`modelApplied`). Delovi teksta se mere procenom tokena (3 znaka po tokenu za
+latinicu, 2 za ćirilicu).
 
 ## Skripta za ispit
 
-Za izabran skup ispitnih pitanja i izabrano gradivo Claude pravi skriptu sa celim odgovorima. Naziv je sam „Skripta -
-predmet“: predmet knjige od koje su pravljene kartice, inače predmet ispitnih pitanja (može da se promeni). Dva koraka:
+Za izabran skup ispitnih pitanja i izabrane knjige Claude pravi skriptu sa celim odgovorima. Naziv je sam „Skripta -
+predmet“: predmet knjige iz ranije skripte, inače predmet ispitnih pitanja (može da se promeni). Kad je izabrano više
+knjiga, njihov tekst se spaja redom i Claude čita sve (uz imena knjiga), a predmet skripte posle prelazi na sve njih.
+Dva koraka:
 1. **Beleške:** gradivo se deli na delove od ~16.000 tokena; iz svakog dela Claude izdvaja beleške za pitanja na koja taj
    deo odgovara (samo iz teksta). Ako odgovor ne stane, deo se deli na pola (najviše dva puta).
 2. **Odgovori:** za svako pitanje jedna poruka sa svim njegovim beleškama. Claude vraća okvir „Ukratko“ (2–4 stavke),
@@ -76,18 +89,36 @@ plavi okvir „Ukratko“, slika sa potpisom, odgovor iz gradiva, zeleni okvir �
 strane; okvir koji pređe stranu dobija pozadinu na obe. Vlasnikove skripte vide svi kojima je podelio aplikaciju (mogu
 da izvezu PDF), a tuđe samo njihov vlasnik.
 
+## Kartice iz skripte
+
+Kartice se prave **samo iz skripte**, ne direktno iz gradiva: Claude tada čita gotove, proverene odgovore umesto celih
+knjiga, pa troši manje, a kartice idu redom ispitnih pitanja.
+
+- Odgovori skripte se dele u grupe (najviše 8 pitanja i ~3.000 tokena po grupi); svaka grupa je jedna poruka Claude-u.
+  Uz odgovor iz gradiva idu i dopuna iz Claude-ovog znanja i dopuna sa interneta, označene.
+- Dugi odgovori se dele na više kartica sa užim pitanjima. Kartica iz dela odgovora koji nije iz gradiva je označena
+  („nije iz gradiva, proveri“).
+- Špil se zove „Kartice - predmet“ (iz „Skripta - predmet“) i pamti iz koje je skripte. Posle svake grupe sve je
+  sačuvano. Posle prekida (ograničenje korišćenja, otkazivanje, zatvorena strana) „Nastavi kartice“ ide od prve
+  neurađene grupe. Grupa koju Claude odbije ili vrati neispravno se preskače, a „Dopuni kartice (N)“ je kasnije ponovo
+  pokušava; isto dugme pravi kartice i za pitanja na koja je skripta kasnije dobila odgovor.
+- Brisanje špila usred pravljenja zaustavlja pravljenje; brisanje skripte ne briše njen špil.
+
+Stari špilovi napravljeni direktno iz PDF-a ili iz ispitnih pitanja (pre skripti) ostaju i uče se isto, a za špil iz
+ispitnih pitanja i dalje radi „Pitanja i odgovori (PDF)“. Nedovršeni stari špil se više ne nastavlja.
+
 ## Deljenje
 
 **Vlasnikovo vide svi, a ono što dodaju drugi samo oni.** Gradivo i ispitna pitanja koja doda vlasnik aplikacije
 čuvaju se u `deljeno/` u bazi artifakta (pravilo baze: čita svako ko vidi aplikaciju, piše samo vlasnik). Svako ih
-vidi u listama, označene „od vlasnika aplikacije“, i može od njih da pravi svoje kartice, ali ne i da ih menja ili
-briše. Vlasnikovi špilovi se u `deljeno/` prepisuju kao **ogledalo bez napretka** (posle svake izmene); drugi ih vide
+vidi u listama, označene „od vlasnika aplikacije“, i može da ih koristi (iz vlasnikove skripte pravi svoje kartice i
+PDF), ali ne i da ih menja ili briše. Vlasnikovi špilovi se u `deljeno/` prepisuju kao **ogledalo bez napretka** (posle svake izmene); drugi ih vide
 u „Od vlasnika aplikacije“, dodaju sebi („Dodaj sebi“, kasnije „Dodaj nove (N)“ kad vlasnik doda kartice) i uče sa
 svojim napretkom. Vlasnikovo napravljeno pre ovoga prelazi u `deljeno/` samo, pri prvom otvaranju.
 
 Vlasnik deli aplikaciju na claude.ai (Share): ljude poziva mejlom kao **Viewer** (ili deli link). Gost tada:
 - ne može da menja aplikaciju;
-- pravi kartice na **svom** Claude nalogu (troši svoje ograničenje korišćenja, ne vlasnikovo);
+- pravi skripte i kartice na **svom** Claude nalogu (troši svoje ograničenje korišćenja, ne vlasnikovo);
 - ne sme da upisuje u bazu artifakta, pa se njegovi špilovi, napredak, gradivo i ispitna pitanja čuvaju u
   **njegovom browseru** (IndexedDB, `js/lokalna-baza.js`, isti interfejs kao baza artifakta) i ne zauzimaju vlasnikovu
   bazu. Ostaju samo na tom uređaju i browser može da ih obriše (naročito Safari na iPhone-u), pa aplikacija gostu to
@@ -111,20 +142,21 @@ Otvorena bilo gde drugde (npr. `tomicaz.github.io/Study-Flash-Cards/`), strana s
 
 ```
 data/users/<id>/<spilId>                  { naziv, predmet, napravljen, izvor | null }
-                                          izvor: { pdf, poglavlja: [otisak…], otisak, delova, gotovo, gustina }
+                                          izvor (špil iz skripte): { skripta: { id, naziv }, grupe: [{ pitanja: [br…] }],
+                                                                     delova, gotovo, preskoceno: [br…] }
 data/users/<id>/podesavanja               { predmeti: [naziv…] }
 data/users/<id>/gradivo/knjige/<pdf>      { ime, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }
 data/users/<id>/gradivo/knjige/<pdf>/tekst/<n>   { tekst }   (sređen tekst, po 100.000 znakova)
 data/users/<id>/ispitna/skupovi/<id>      { naziv, predmet, dodato, pitanja: [tekst…] }
-izvor.pitanja (špil iz ispitnih pitanja): { naziv, lista: [tekst…], pokrivena: [broj…] }
 data/users/<id>/skripte/spisak/<id>       { naziv, predmet, skup, pitanja, gradivo: [{ id, ime }], otisak, delova, gotovo,
                                             odgovoreno, van, dopunjeno, predlozi, slike, internet }  (poslednjih šest: brojevi pitanja)
 …/skripte/spisak/<id>/izvodi/<n>          { beleske: [{ br, beleska }] }
 …/skripte/spisak/<id>/odgovori/<br>       { ukratko, odgovor, dopuna, van, slika: { opis, pretraga, url? } | null, internet?: { tekst, izvori } }
 …/skripte/spisak/<id>/slike/<br>          { podaci: data:image/jpeg…, sirina, visina }
-data/users/<id>/<spilId>/kartice/<n>      { kartice: { <idKartice>: { r, pitanje, odgovor, ef, razmak, ponavljanja, sledeci } } }
+data/users/<id>/<spilId>/kartice/<n>      { kartice: { <idKartice>: { r, br, van, pitanje, odgovor, ef, razmak, ponavljanja, sledeci } } }
 ```
 
+Stari špilovi (napravljeni pre skripti) imaju `izvor.pdf` i `izvor.pitanja`; uče se isto, ali se više ne nastavljaju.
 Kartice su u dokumentima po 200 (dokument sme najviše 256 KiB), a ocena kartice upisuje samo nju. Strana drži špilove
 u memoriji kao jedini izvor istine i upisuje jedan upis za drugim po dokumentu, pa se pravljenje, učenje, uvoz,
 izmena i brisanje ne gaze.
@@ -138,32 +170,6 @@ deljeno/skripte/spisak/<id>(/…)                vlasnikove skripte za ispit (is
 deljeno/spilovi/spisak/<id>                    { naziv, predmet, napravljen, delova, pitanja }
 deljeno/spilovi/spisak/<id>/kartice/<n>        { kartice: { <idKartice>: { r, pitanje, odgovor, br, van } } }  (bez napretka)
 ```
-
-## Raspored
-
-```
-index.html          cela stranica
-css/stil.css        izgled (isti font, boje, dugmad i tema kao aplikacije u repozitorijumu Fakture)
-js/app.js           tok: veza sa Claude-om → PDF → kartice → špilovi → učenje
-js/tekst.js         čitanje i sređivanje teksta iz PDF-a, provera OCR-a, podela na delove (bez DOM-a; testira se u Node-u)
-js/claude.js        modeli, uputstva (kartice, kartice iz ispitnih pitanja, izdvajanje pitanja, beleške i odgovori
-                    skripte), poziv Claude-a (sample),
-                    čitanje JSON-a, poruke o greškama na srpskom
-js/fajlovi.js       ispitna pitanja iz fajla: tekst iz PDF/DOCX/TXT (DOCX bez biblioteke), slike i skeniran PDF kao slike
-js/ucenje.js        SM-2
-js/skladiste.js     baza artifakta (db) ili browser (gost), CSV, rezervna kopija
-js/lokalna-baza.js  baza u browseru (IndexedDB) za goste, isti interfejs kao db
-js/pdf-izvoz.js     PDF sa ispitnim pitanjima i celim odgovorima, i PDF skripte za ispit (jsPDF)
-js/most.js          dopuna skripte sa interneta preko Claude četa: poruka za čet i provera nalepljenog odgovora
-js/tema.js          svetla/tamna tema i veličina slova (preuzeto iz Faktura)
-js/kartice.js       kartice na rasklapanje (preuzeto iz Faktura): otvorena je jedna, naslov se lepi uz vrh, na telefonu
-                    se ostale slažu uz ivice ekrana
-lib/                pdf.js 3.11 (iz Faktura), jsPDF 4.2.1 (MIT)
-fontovi/            Atkinson Hyperlegible Next (OFL); DejaVu Sans za PDF, podskup (slobodna licenca, DejaVu-LICENSE.txt)
-test/               testovi; primeri/ su PDF-ovi za testove, alati/napravi_primere.py ih pravi
-```
-
-Nema koraka izgradnje: aplikacija su baš ovi fajlovi.
 
 ## Testovi
 

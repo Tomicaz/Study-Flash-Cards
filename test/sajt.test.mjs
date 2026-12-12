@@ -104,10 +104,11 @@ function otvaraKartice(strana) {
   };
 }
 
-// claude(prompt, n) → { odgovor } | { greska }, može i da čeka. opcije.maxTokena: manji delovi teksta (više poziva iz
-// iste male skripte); opcije.pre: kod pre učitavanja strane; opcije.bezClaudea: strana otvorena van Claude-a.
+// claude(prompt, n) → { odgovor } | { greska }, može i da čeka. opcije.poGrupi: najviše pitanja skripte u jednom
+// zahtevu za kartice (više poziva iz male skripte); opcije.pre: kod pre učitavanja strane; opcije.bezClaudea: strana
+// otvorena van Claude-a.
 // opcije.baza: početni sadržaj lažne baze artifakta (samo pri prvom otvaranju; posle ponovnog učitavanja ostaje njen).
-async function novaStrana(claude = uspeh(3), { maxTokena, pre, bezClaudea, znakovaPoDokumentu, baza: pocetna } = {}) {
+async function novaStrana(claude = uspeh(1), { poGrupi, pre, bezClaudea, znakovaPoDokumentu, baza: pocetna } = {}) {
   const kontekst = await browser.newContext({ reducedMotion: 'reduce' });
   const strana = await kontekst.newPage();
   otvaraKartice(strana);
@@ -120,9 +121,9 @@ async function novaStrana(claude = uspeh(3), { maxTokena, pre, bezClaudea, znako
     const odgovor = await route.fetch();
     route.fulfill({ response: odgovor, body: (await odgovor.text()).replace(/ZNAKOVA_PO_DOKUMENTU = \d+/, `ZNAKOVA_PO_DOKUMENTU = ${znakovaPoDokumentu}`) });
   });
-  if (maxTokena) await strana.route('**/js/app.js', async route => {
+  if (poGrupi) await strana.route('**/js/app.js', async route => {
     const odgovor = await route.fetch();
-    route.fulfill({ response: odgovor, body: (await odgovor.text()).replace(/MAX_TOKENA_PO_DELU = \d+/, `MAX_TOKENA_PO_DELU = ${maxTokena}`) });
+    route.fulfill({ response: odgovor, body: (await odgovor.text()).replace(/MAX_PITANJA_ZA_KARTICE = \d+/, `MAX_PITANJA_ZA_KARTICE = ${poGrupi}`) });
   });
   const greske = [];
   strana.on('pageerror', e => greske.push(e.message));
@@ -132,486 +133,47 @@ async function novaStrana(claude = uspeh(3), { maxTokena, pre, bezClaudea, znako
   return { strana, greske, pitanja, opcije, kontekst };
 }
 
-const odgovor = n => ({ odgovor: { kartice: Array.from({ length: n }, (_, i) => ({ pitanje: `Pitanje ${i + 1}?`, odgovor: `Odgovor ${i + 1}` })) } });
-const uspeh = n => () => odgovor(n);
+// Claude za kartice iz skripte: za svako poslato pitanje n kartica („P<br>.<k>?“ → „O<br>.<k>“).
+const karticeIz = (prompt, n) => ({ odgovor: { kartice: [...prompt.matchAll(/<pitanje br="(\d+)">/g)].flatMap(([, br]) =>
+  Array.from({ length: n }, (_, k) => ({ br: Number(br), pitanje: `P${br}.${k + 1}?`, odgovor: `O${br}.${k + 1}`, van: false }))) } });
+const uspeh = n => prompt => karticeIz(prompt, n);
 // Claude koji čeka dok test ne kaže (za radnje dok traje pravljenje). Prvih „odmah“ poziva odgovara odmah.
 function zadrzan(n, odmah = 0) {
   let pusti;
   const cekaj = new Promise(r => { pusti = r; });
-  return { claude: async (_, i) => { if (i > odmah) await cekaj; return odgovor(n); }, pusti: () => pusti() };
+  return { claude: async (prompt, i) => { if (i > odmah) await cekaj; return karticeIz(prompt, n); }, pusti: () => pusti() };
 }
 const spremiPdf = async (strana, pdf = 'skripta.pdf') => {
+  await strana.evaluate(() => { document.querySelector('#pdfPoruka').className = 'msg'; });
   await strana.setInputFiles('#pdf', join(KOREN, 'test/primeri', pdf));
-  await strana.waitForSelector('#pdfRezultat:not([hidden]), #pdfPoruka.err');
+  await strana.waitForSelector('#pdfPoruka.ok, #pdfPoruka.warn, #pdfPoruka.err');
 };
 const baza = strana => strana.evaluate(() => JSON.parse(localStorage.getItem('__baza')) || {});
-// Dokumenti špilova i podešavanja, bez sačuvanog gradiva (ono se čuva pri svakom učitavanju PDF-a).
-const bazaSpilova = async strana => Object.keys(await baza(strana)).filter(p => !p.includes('/gradivo/'));
+// Dokumenti špilova u bazi (samo oni imaju polje „izvor“).
+const spiloviUBazi = async strana => Object.entries(await baza(strana)).filter(([, d]) => 'izvor' in d).map(([p]) => p);
 const STARI_CSV = { name: 'stari.csv', mimeType: 'text/csv', buffer: Buffer.from('P?;O\n') };
+const spilovi = strana => strana.locator('.spil .ime').evaluateAll(l => l.map(x => x.firstChild.textContent + ': ' + x.querySelector('small').textContent));
 
-test('PDF → kartice → učenje → izvoz → ponovo otvoreno', async () => {
-  const { strana, greske, pitanja, kontekst } = await novaStrana();
-  await spremiPdf(strana);
-  await strana.selectOption('#gustina', 'mnogo');
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  assert.equal(await strana.textContent('#pravljenjePoruka'), 'Gotovo. U špilu „skripta“: 3 kartice.');
-  assert.equal(pitanja.length, 1);
-  assert.match(pitanja[0], /Izvor: skripta/);
-  assert.match(pitanja[0], /jednu karticu na 100 reči/);
-  assert.match(pitanja[0], /<tekst>\n## /);
-  assert.doesNotMatch(pitanja[0], /Literatura/);
-  assert.match(await strana.textContent('.spil small'), /^3 kartice, za ponavljanje sada: 3$/);
-
-  await strana.click('.spil button:has-text("Uči")');
-  for (const [pitanje, ocena] of [['Pitanje 1?', '1'], ['Pitanje 2?', '3'], ['Pitanje 3?', '4'], ['Pitanje 1?', '3']]) {
-    assert.equal(await strana.textContent('#ucenjePitanje'), pitanje);
-    await strana.keyboard.press('Space');
-    assert.equal(await strana.textContent('#ucenjeOdgovor'), pitanje.replace('Pitanje', 'Odgovor').replace('?', ''));
-    await strana.keyboard.press(ocena);
-  }
-  assert.match(await strana.textContent('#ucenjePitanje'), /Gotovo za sada. Ponovljeno: 4/);
-  await strana.click('#zavrsiUcenje');
-
-  await strana.click('.spil button:has-text("Izvezi CSV")');
-  await strana.waitForFunction(() => window.__preuzeto.length === 1);
-  const csv = await strana.evaluate(() => window.__preuzeto[0]);
-  assert.equal(csv.filename, 'skripta.csv');
-  assert.match(csv.tekst, /Pitanje 1\?;Odgovor 1\r\n/);
-
-  await strana.waitForTimeout(100);   // poslednji upis ocene
-  await strana.reload();
-  await strana.waitForSelector('#veza', { state: 'hidden' });
-  assert.match(await strana.textContent('.spil small'), /^3 kartice, za ponavljanje sada: 0$/);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('van Claude-a: uputstvo da se otvori u Claude-u, ništa drugo', async () => {
-  const { strana, greske, kontekst } = await novaStrana(uspeh(1), { bezClaudea: true });
-  await strana.waitForSelector('#vanClaudea:not([hidden])');
-  assert.equal(await strana.isHidden('#pdf'), true);
-  assert.equal(await strana.isHidden('#spilovi'), true);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('sken bez OCR-a: jasna poruka, nema slanja', async () => {
-  const { strana, pitanja, kontekst } = await novaStrana();
-  await spremiPdf(strana, 'sken.pdf');
-  assert.match(await strana.textContent('#pdfPoruka'), /nema tekstualni sloj/);
-  assert.equal(await strana.isHidden('#pdfRezultat'), true);
-  assert.equal(pitanja.length, 0);
-  await kontekst.close();
-});
-
-test('ograničenje korišćenja: napravljeno ostaje, isti PDF se nastavlja od sledećeg dela', async () => {
-  let ograniceno = true;
-  const { strana, greske, pitanja, kontekst } = await novaStrana((_, i) => i === 2 && ograniceno ? { greska: 'rate_limited', reason: 'usage_limit' } : odgovor(1), { maxTokena: 150 });
-  await spremiPdf(strana);
-  const delova = Number(await strana.textContent('#brDelova'));
-  assert.ok(delova >= 3);
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.err');
-  const p = await strana.textContent('#pravljenjePoruka');
-  assert.match(p, /Dostignuto je ograničenje korišćenja Claude-a/);
-  assert.match(p, /U špilu „skripta“: 1 kartica\./);
-  assert.match(p, new RegExp(`Ostalo je još ${delova - 1} ${delova - 1 < 5 ? 'dela' : 'delova'}`));
-  assert.match(await strana.textContent('.spil small'), new RegExp(`napravljeno iz 1 od ${delova} ${delova < 5 ? 'dela' : 'delova'} PDF-a`));
-
-  // Kasnije (nova strana, ograničenje prošlo): isti PDF nudi nastavak.
-  ograniceno = false;
-  await strana.reload();
-  await strana.waitForSelector('#veza', { state: 'hidden' });
-  await spremiPdf(strana);
-  assert.equal(await strana.textContent('#nastavi'), `Nastavi špil „skripta“ od dela 2 od ${delova}`);
-  await strana.click('#nastavi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  assert.equal(await strana.textContent('#pravljenjePoruka'), `Gotovo. U špilu „skripta“: ${delova} ${delova < 5 ? 'kartice' : 'kartica'}.`);
-  assert.equal(pitanja.length, delova + 1);   // drugi deo dvaput (jednom odbijen), ostali jednom
-  assert.equal(await strana.isHidden('#nastavi'), true);
-  assert.equal(await strana.locator('.spil').count(), 1);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('Claude nije dozvoljen: poruka, bez praznog špila', async () => {
-  const { strana, greske, kontekst } = await novaStrana(() => ({ greska: 'not_granted' }));
-  await spremiPdf(strana);
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.err');
-  assert.match(await strana.textContent('#pravljenjePoruka'), /nije dozvoljeno da koristi Claude-a/);
-  assert.match(await strana.textContent('#pravljenjePoruka'), /Nije napravljena nijedna kartica\.$/);
-  assert.match(await strana.textContent('#spilovi'), /Još nema špilova/);
-  await strana.waitForTimeout(100);
-  assert.deepEqual(await bazaSpilova(strana), []);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('Claude odbije sve delove: poruka, bez praznog špila', async () => {
-  const { strana, greske, kontekst } = await novaStrana(() => ({ greska: 'invalid_json' }));
-  await spremiPdf(strana);
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.err');
-  assert.match(await strana.textContent('#pravljenjePoruka'), /^Gotovo\. Nije napravljena nijedna kartica\. Preskočeno: deo 1: /);
-  assert.match(await strana.textContent('#spilovi'), /Još nema špilova/);
-  await strana.waitForTimeout(100);
-  assert.deepEqual(await bazaSpilova(strana), []);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('odbijen ili neispravan deo se preskače, ostali se prave', async () => {
-  const { strana, greske, kontekst } = await novaStrana((_, i) => i === 1 ? { greska: 'refused' } : i === 2 ? { greska: 'invalid_json' } : odgovor(2), { maxTokena: 150 });
-  await spremiPdf(strana);
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.warn');
-  const p = await strana.textContent('#pravljenjePoruka');
-  assert.match(p, /deo 1: Claude je odbio ovaj deo teksta/);
-  assert.match(p, /deo 2: Claude je vratio neispravan odgovor/);
-  assert.equal(await strana.isHidden('#nastavi'), true);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('otkazivanje: napravljeno ostaje i može da se nastavi', async () => {
-  const z = zadrzan(2, 1);
-  const { strana, greske, kontekst } = await novaStrana(z.claude, { maxTokena: 150 });
-  await spremiPdf(strana);
-  await strana.click('#napravi');
-  await strana.waitForSelector('.spil:has-text("skripta")');
-  await strana.waitForFunction(() => document.querySelector('#pravljenjePoruka').textContent.includes('deo 2'));
-  await strana.click('#otkazi');
-  await strana.waitForSelector('#pravljenjePoruka.err');
-  assert.match(await strana.textContent('#pravljenjePoruka'), /^Otkazano\. U špilu „skripta“: 2 kartice\. Ostalo je još/);
-  assert.equal(await strana.isHidden('#nastavi'), false);
-  z.pusti();
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('uvoz CSV-a, izmena kartice i brisanje drugim klikom', async () => {
-  const { strana, greske, kontekst } = await novaStrana();
-  await strana.setInputFiles('#uvozCsv', { name: 'reci.csv', mimeType: 'text/csv', buffer: Buffer.from('pas;dog\n"mačka; ženska";cat\n') });
-  await strana.waitForSelector('#spiloviPoruka.ok');
-  assert.equal(await strana.textContent('#spiloviPoruka'), 'Uvezeno: 2 kartice.');
-  await strana.click('.spil button:has-text("Kartice")');
-  await strana.locator('#izmenaLista textarea').nth(1).fill('pas (životinja)');
-  await strana.click('#izmenaDodaj');
-  await strana.locator('#izmenaLista textarea').nth(0).fill('Novo?');
-  await strana.locator('#izmenaLista textarea').nth(1).fill('Da');
-  await strana.click('#izmenaSacuvaj');
-  await strana.waitForTimeout(100);
-  await strana.reload();
-  await strana.waitForSelector('#veza', { state: 'hidden' });
-  await strana.click('.spil button:has-text("Kartice")');
-  const vrednosti = await strana.locator('#izmenaLista textarea').evaluateAll(t => t.map(x => x.value));
-  assert.deepEqual(vrednosti, ['Novo?', 'Da', 'pas', 'pas (životinja)', 'mačka; ženska', 'cat']);
-  await strana.click('.spil button:has-text("Obriši")');
-  assert.equal(await strana.locator('.spil').count(), 1);   // prvi klik samo pita
-  await strana.click('.spil button:has-text("Sigurno obriši?")');
-  assert.match(await strana.textContent('#spilovi'), /Još nema špilova/);
-  assert.equal(await strana.isHidden('#izmena'), true);
-  await strana.waitForTimeout(100);
-  assert.deepEqual(await bazaSpilova(strana), []);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('više od 200 kartica: delovi u bazi, ocena menja samo svoj deo, redosled ostaje', async () => {
-  const { strana, greske, kontekst } = await novaStrana(uspeh(250));
-  await spremiPdf(strana);
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  let b = await baza(strana);
-  const delovi = Object.keys(b).filter(p => p.includes('/kartice/')).sort();
-  assert.equal(delovi.length, 2);
-  assert.equal(Object.keys(b[delovi[0]].kartice).length, 200);
-  assert.equal(Object.keys(b[delovi[1]].kartice).length, 50);
-  await strana.click('.spil button:has-text("Uči")');
-  await strana.keyboard.press('Space');
-  await strana.keyboard.press('4');
-  await strana.waitForTimeout(100);
-  b = await baza(strana);
-  const ocenjene = Object.values(b[delovi[0]].kartice).filter(k => k.ponavljanja === 1);
-  assert.equal(ocenjene.length, 1);
-  assert.equal(ocenjene[0].pitanje, 'Pitanje 1?');
-  await strana.reload();
-  await strana.waitForSelector('#veza', { state: 'hidden' });
-  await strana.click('.spil button:has-text("Kartice")');
-  const prva = await strana.locator('#izmenaLista textarea').evaluateAll(t => [t[0].value, t[498].value]);
-  assert.deepEqual(prva, ['Pitanje 1?', 'Pitanje 250?']);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('radnje dok Claude pravi kartice ostaju: uvoz, učenje, novi PDF', async () => {
-  const z = zadrzan(2);
-  const { strana, greske, pitanja, kontekst } = await novaStrana(z.claude);
-  await strana.setInputFiles('#uvozCsv', STARI_CSV);
-  await strana.waitForSelector('#spiloviPoruka.ok');
-  await spremiPdf(strana);
-  await strana.click('#napravi');
-  await strana.waitForFunction(() => document.querySelector('#pravljenjePoruka').textContent.includes('deo 1'));
-  await strana.setInputFiles('#uvozCsv', { name: 'reci.csv', mimeType: 'text/csv', buffer: Buffer.from('pas;dog\n') });
-  await strana.waitForFunction(() => document.querySelector('#spiloviPoruka').textContent.includes('Uvezeno: 1 kartica'));
-  await strana.click('.spil:has-text("stari") button:has-text("Uči")');
-  await strana.keyboard.press('Space');
-  await strana.keyboard.press('4');
-  await spremiPdf(strana, 'sken.pdf');   // novi PDF dok traje: odbijen, a posao ide dalje
-  z.pusti();
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  assert.equal(await strana.textContent('#pravljenjePoruka'), 'Gotovo. U špilu „skripta“: 2 kartice.');
-  assert.equal(pitanja.length, 1);
-  await strana.waitForTimeout(100);
-  await strana.reload();
-  await strana.waitForSelector('#veza', { state: 'hidden' });
-  const spilovi = await strana.locator('.spil .ime').evaluateAll(l => l.map(x => x.firstChild.textContent + ': ' + x.querySelector('small').textContent));
-  assert.deepEqual(spilovi, [
-    'reci: 1 kartica, za ponavljanje sada: 1',   // najnoviji prvi
-    'skripta: 2 kartice, za ponavljanje sada: 2',
-    'stari: 1 kartica, za ponavljanje sada: 0',
-  ]);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('špil obrisan dok se pravi: pravljenje staje i špil se ne vraća', async () => {
-  const z = zadrzan(2, 1);
-  const { strana, greske, pitanja, kontekst } = await novaStrana(z.claude, { maxTokena: 150 });
-  await spremiPdf(strana);
-  await strana.click('#napravi');
-  await strana.waitForFunction(() => document.querySelector('#pravljenjePoruka').textContent.includes('deo 2'));
-  await strana.click('.spil:has-text("skripta") button:has-text("Obriši")');
-  await strana.click('.spil:has-text("skripta") button:has-text("Sigurno obriši?")');
-  z.pusti();
-  await strana.waitForSelector('#pravljenjePoruka.err');
-  assert.match(await strana.textContent('#pravljenjePoruka'), /je obrisan, pa je pravljenje prekinuto/);
-  assert.equal(pitanja.length, 2);
-  await strana.waitForTimeout(100);
-  assert.deepEqual(await bazaSpilova(strana), []);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('izmena kartica ne briše kartice koje Claude doda dok je spisak otvoren', async () => {
-  const z = zadrzan(1, 1);
-  const { strana, greske, kontekst } = await novaStrana(z.claude, { maxTokena: 150 });
-  await spremiPdf(strana);
-  await strana.click('#napravi');
-  await strana.waitForFunction(() => document.querySelector('#pravljenjePoruka').textContent.includes('deo 2'));
-  await strana.click('.spil button:has-text("Kartice")');
-  z.pusti();
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  await strana.locator('#izmenaLista textarea').nth(1).fill('Izmenjeno');
-  await strana.click('#izmenaSacuvaj');
-  await strana.click('.spil button:has-text("Kartice")');
-  const vrednosti = await strana.locator('#izmenaLista textarea').evaluateAll(t => t.map(x => x.value));
-  assert.equal(vrednosti[1], 'Izmenjeno');
-  assert.ok(vrednosti.length >= 6, `kartica: ${vrednosti.length / 2}`);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('puna baza: jasna greška, a ne „Gotovo“', async () => {
-  const { strana, greske, kontekst } = await novaStrana(uspeh(2), { pre: 'window.__dbGreska = "quota_exceeded"' });
-  await spremiPdf(strana);
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.err');
-  assert.match(await strana.textContent('#pravljenjePoruka'), /Baza aplikacije je puna/);
-  await strana.setInputFiles('#uvozCsv', STARI_CSV);
-  await strana.waitForSelector('#spiloviPoruka.err');
-  assert.match(await strana.textContent('#spiloviPoruka'), /Baza aplikacije je puna/);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('model: podrazumevano Haiku 5.5, izbor se pamti, a zamena drugim modelom se prijavljuje', async () => {
-  const { strana, greske, opcije, kontekst } = await novaStrana((_, i) => i === 2 ? { ...odgovor(1), zamena: true } : odgovor(1));
-  await spremiPdf(strana);
-  assert.equal(await strana.inputValue('#model'), 'claude-haiku-5-5');
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  assert.deepEqual(opcije[0], { model: 'claude-haiku-5-5', modelTier: 'quick' });
-  assert.equal(await strana.textContent('#pravljenjePoruka'), 'Gotovo. U špilu „skripta“: 1 kartica.');
-
-  await strana.selectOption('#model', 'claude-opus-5-5');
-  await strana.reload();
-  await strana.waitForSelector('#veza', { state: 'hidden' });
-  assert.equal(await strana.inputValue('#model'), 'claude-opus-5-5');
-  await spremiPdf(strana);
-  await strana.click('#prikaziSkrivena');   // isti PDF: poglavlja su već iskorišćena
-  await strana.click('#svaPoglavlja');
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  assert.deepEqual(opcije[1], { model: 'claude-opus-5-5', modelTier: 'complex' });
-  assert.match(await strana.textContent('#pravljenjePoruka'), /Claude Opus 5\.5 nije bio dostupan za sve delove, pa je deo kartica napravio drugi Claude model istog nivoa\.$/);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('odgovor sa tekstom oko JSON-a ili u ``` bloku se ipak čita', async () => {
-  const json = JSON.stringify(odgovor(2).odgovor);
-  const { strana, greske, kontekst } = await novaStrana((_, i) => ({ tekst: i === 1 ? 'Evo kartica:\n```json\n' + json + '\n```' : 'Kartice: ' + json + ' Gotovo.' }), { maxTokena: 150 });
-  await spremiPdf(strana);
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  assert.match(await strana.textContent('#pravljenjePoruka'), /^Gotovo\. U špilu „skripta“: \d+ kartic/);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('izbor poglavlja: šalje se samo izabrano, bez izbora nema pravljenja', async () => {
-  const { strana, greske, pitanja, kontekst } = await novaStrana();
-  await spremiPdf(strana);
-  const naslovi = await strana.locator('#poglavlja span').allTextContents();
-  assert.ok(naslovi.includes('Ćelija i njeni delovi') && naslovi.includes('Fotosinteza'), naslovi.join(' | '));
-  assert.equal(await strana.textContent('#izabranoPoglavlja'), `Izabrano: ${naslovi.length} od ${naslovi.length}`);
-  assert.equal(await strana.isHidden('#skrivenaPoglavlja'), true);
-  const sviTokeni = await strana.textContent('#brTokena');
-  await strana.click('#nijednoPoglavlje');
-  assert.equal(await strana.isDisabled('#napravi'), true);
-  assert.equal(await strana.textContent('#brDelova'), '0');
-  await strana.click('#svaPoglavlja');
-  await strana.locator('#poglavlja label', { hasText: 'Ćelija i njeni delovi' }).locator('input').uncheck();
-  assert.notEqual(await strana.textContent('#brTokena'), sviTokeni);
-  assert.doesNotMatch(await strana.inputValue('#ocistenTekst'), /## Ćelija i njeni delovi/);
-  assert.match(await strana.inputValue('#nazivSpila'), /^skripta: \S/);   // naziv prati izbor
-  await strana.click('#svaPoglavlja');
-  assert.equal(await strana.inputValue('#nazivSpila'), 'skripta');
-  await strana.fill('#nazivSpila', 'moj naziv');
-  await strana.locator('#poglavlja label', { hasText: 'Ćelija i njeni delovi' }).locator('input').uncheck();
-  assert.equal(await strana.inputValue('#nazivSpila'), 'moj naziv');   // ručno unet naziv se ne dira
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  assert.doesNotMatch(pitanja[0], /Ćelija i njeni delovi/);
-  assert.match(pitanja[0], /## Fotosinteza/);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('iskorišćena poglavlja se ne nude ponovo; nastavak ide sa svojim poglavljima; brisanje špila ih oslobađa', async () => {
-  const { strana, greske, pitanja, kontekst } = await novaStrana((_, i) => i === 2 ? { greska: 'rate_limited' } : odgovor(1), { maxTokena: 60 });
-  await spremiPdf(strana);
-  const svih = await strana.locator('#poglavlja input').count();
-  await strana.locator('#poglavlja label', { hasText: 'Ćelija i njeni delovi' }).locator('input').uncheck();
-  assert.ok(Number(await strana.textContent('#brDelova')) >= 2);
-  await strana.fill('#nazivSpila', 'bez ćelije');
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.err');   // ograničenje na drugom delu
-
-  // Kasnije, isti PDF: nude se samo neiskorišćena poglavlja; „Nastavi“ ide sa poglavljima špila.
-  await strana.reload();
-  await strana.waitForSelector('#veza', { state: 'hidden' });
-  await spremiPdf(strana);
-  assert.deepEqual(await strana.locator('#poglavlja span').allTextContents(), ['Ćelija i njeni delovi']);
-  assert.equal(await strana.textContent('#skrivenaPoglavljaTekst'), `Već iskorišćenih poglavlja: ${svih - 1} (sakrivena su).`);
-  assert.match(await strana.textContent('#nastavi'), /^Nastavi špil „bez ćelije“ od dela 2 od /);
-  const pre = pitanja.length;
-  await strana.click('#nastavi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  assert.ok(pitanja.slice(pre).every(p => !/Ćelija i njeni delovi/.test(p)));
-
-  // Preostalo poglavlje: posle njega nema šta da se nudi.
-  await strana.fill('#nazivSpila', 'ćelija');
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  assert.equal(await strana.textContent('#skrivenaPoglavljaTekst'), 'Sva poglavlja ovog PDF-a su već u špilovima.');
-  assert.equal(await strana.locator('#poglavlja input').count(), 0);
-  assert.equal(await strana.isDisabled('#napravi'), true);
-  await strana.click('#prikaziSkrivena');
-  assert.equal(await strana.locator('#poglavlja input').count(), svih);
-  assert.equal(await strana.locator('#poglavlja input:checked').count(), 0);
-  assert.equal(await strana.locator('#poglavlja small', { hasText: 'već u špilu' }).count(), svih);
-  await strana.click('#prikaziSkrivena');
-
-  // Obrisan špil vraća svoja poglavlja.
-  await strana.click('.spil:has-text("bez ćelije") button:has-text("Obriši")');
-  await strana.click('.spil:has-text("bez ćelije") button:has-text("Sigurno obriši?")');
-  assert.equal(await strana.locator('#poglavlja input').count(), svih - 1);
-  assert.equal(await strana.isDisabled('#napravi'), false);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('predmeti: unos, predlog sledeći put, grupisanje, izmena; zapamćen i kad špila nema', async () => {
-  const { strana, greske, kontekst } = await novaStrana();
-  await spremiPdf(strana);
-  await strana.fill('#predmet', 'Biologija');
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  await strana.setInputFiles('#uvozCsv', { name: 'reci.csv', mimeType: 'text/csv', buffer: Buffer.from('pas;dog\n') });
-  await strana.waitForSelector('#spiloviPoruka.ok');
-  const spisak = () => strana.locator('#spilovi > li').evaluateAll(l => l.map(x => x.classList.contains('grupa') ? '# ' + x.textContent : x.querySelector('.ime').firstChild.textContent));
-  assert.deepEqual(await spisak(), ['# Biologija', 'skripta', '# Bez predmeta', 'reci']);
-
-  await strana.reload();
-  await strana.waitForSelector('#veza', { state: 'hidden' });
-  assert.deepEqual(await strana.locator('#predmetiLista option').evaluateAll(o => o.map(x => x.value)), ['Biologija']);
-  await spremiPdf(strana);
-  assert.equal(await strana.inputValue('#predmet'), 'Biologija');   // kao poslednji špil iz ovog PDF-a
-
-  await strana.click('.spil:has-text("reci") button:has-text("Kartice")');
-  assert.equal(await strana.inputValue('#izmenaPredmet'), '');
-  await strana.fill('#izmenaPredmet', 'Engleski');
-  await strana.click('#izmenaSacuvaj');
-  await strana.click('.spil:has-text("skripta") button:has-text("Obriši")');
-  await strana.click('.spil:has-text("skripta") button:has-text("Sigurno obriši?")');
-  await strana.waitForTimeout(100);
-  await strana.reload();
-  await strana.waitForSelector('#veza', { state: 'hidden' });
-  assert.deepEqual(await spisak(), ['# Engleski', 'reci']);
-  assert.deepEqual(await strana.locator('#predmetiLista option').evaluateAll(o => o.map(x => x.value)), ['Biologija', 'Engleski']);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('gradivo: sređen tekst se čuva pri učitavanju PDF-a i otvara sa spiska, bez PDF-a', async () => {
-  const { strana, greske, pitanja, kontekst } = await novaStrana(uspeh(1), { znakovaPoDokumentu: 100 });
-  assert.equal(await strana.isHidden('#gradivo'), true);
-  await spremiPdf(strana);
-  await strana.waitForSelector('#gradivoPoruka.ok');
-  assert.equal(await strana.textContent('#gradivoPoruka'), '„skripta“ je sačuvano u gradivu.');
-  const tekstIzPdf = await strana.inputValue('#ocistenTekst');
-  const strana1 = await strana.textContent('#brStrana');
-  await spremiPdf(strana);   // isti PDF drugi put: i dalje jedna stavka
-  await strana.waitForSelector('#gradivoPoruka.ok');
-  assert.equal(await strana.locator('#gradivoLista > li').count(), 1);
-  const b = await baza(strana);
-  assert.ok(Object.keys(b).filter(p => /\/gradivo\/knjige\/[^/]+\/tekst\//.test(p)).length > 3);   // tekst u više dokumenata
-
-  await strana.reload();
-  await strana.waitForSelector('#veza', { state: 'hidden' });
-  assert.equal(await strana.isHidden('#pdfRezultat'), true);
-  assert.match(await strana.textContent('#gradivoLista'), /skripta.*7 str\., sačuvano/);
-  await strana.click('#gradivoLista button:has-text("Otvori")');
-  await strana.waitForSelector('#pdfRezultat:not([hidden])');
-  assert.equal(await strana.inputValue('#ocistenTekst'), tekstIzPdf);
-  assert.equal(await strana.textContent('#brStrana'), strana1);
-  assert.equal(await strana.textContent('#pdfIme'), 'skripta');
-  assert.match(await strana.textContent('#izbaceno'), /Literatura/);
-  await strana.fill('#predmet', 'Biologija');
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  assert.match(pitanja[0], /## Fotosinteza/);
-  assert.match(await strana.textContent('#gradivoLista'), /Biologija, 7 str\./);
-
-  // Gradivo otvoreno sa spiska je isti PDF: iskorišćena poglavlja se ne nude.
-  await strana.click('#gradivoLista button:has-text("Otvori")');
-  await strana.waitForSelector('#skrivenaPoglavlja:not([hidden])');
-  assert.equal(await strana.textContent('#skrivenaPoglavljaTekst'), 'Sva poglavlja ovog PDF-a su već u špilovima.');
-
-  // Brisanje gradiva (drugim klikom) ne dira špilove.
-  await strana.click('#gradivoLista button:has-text("Obriši")');
-  await strana.click('#gradivoLista button:has-text("Sigurno obriši?")');
-  assert.equal(await strana.isHidden('#gradivo'), true);
-  await strana.waitForTimeout(100);
-  assert.deepEqual(Object.keys(await baza(strana)).filter(p => p.includes('/gradivo/')), []);
-  assert.equal(await strana.locator('.spil:has-text("skripta")').count(), 1);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
+// Gotova skripta vlasnika (korisnik1), upisana u bazu pre otvaranja strane: pitanje 1 ima dopunu iz Claude-ovog znanja i
+// dopunu sa interneta, a poslednje pitanje je ceo odgovor van gradiva.
+const PITANJA = ['Šta je ćelija?', 'Koji su delovi ćelije?', 'Šta je fotosinteza?'];
+function bazaSaSkriptom({ pitanja = PITANJA, naziv = 'Skripta - Biologija', predmet = 'Biologija', id = 'sk1' } = {}) {
+  const put = `deljeno/skripte/spisak/${id}`;
+  const n = pitanja.length;
+  const b = { [put]: { naziv, predmet, skup: 'Jun', pitanja, gradivo: [{ id: 'k1', ime: 'Udžbenik' }], otisak: 'x', delova: 1, napravljena: 1,
+    gotovo: 1, odgovoreno: pitanja.map((_, i) => i + 1), van: [n], dopunjeno: [1], predlozi: [], slike: [], internet: [1] } };
+  pitanja.forEach((_, i) => {
+    b[`${put}/odgovori/${i + 1}`] = { ukratko: [], odgovor: `Odgovor ${i + 1}.`, dopuna: i ? '' : 'Dopuna 1.', slika: null, van: i === n - 1,
+      ...(i ? {} : { internet: { tekst: 'Sa interneta 1.', izvori: [] } }) };
+  });
+  return b;
+}
+const napraviKartice = async (strana, dugme = 'Napravi kartice') => {
+  await strana.evaluate(() => { document.querySelector('#skriptaPoruka').className = 'msg'; });
+  await strana.click(`#skripteLista button:has-text("${dugme}")`);
+};
+const gotovo = strana => strana.waitForSelector('#skriptaPoruka.ok, #skriptaPoruka.warn, #skriptaPoruka.err');
+const porukaSkripte = strana => strana.textContent('#skriptaPoruka');
 
 // ---------- Ispitna pitanja ----------
 
@@ -632,14 +194,14 @@ const claudeZaPitanja = prompt => /<ispitna_pitanja_bez_odgovora>/.test(prompt)
       { br: 2, pitanje: 'Šta rade mitohondrije?', odgovor: 'Ćelijsko disanje.' },
       { br: 9, pitanje: 'Van spiska?', odgovor: 'Odbacuje se.' },
     ] } }
-  : /<tekst_iz_fajla>|Priloženo slika/.test(prompt) ? { odgovor: { pitanja: IZVUCENA } } : odgovor(1);
+  : /<tekst_iz_fajla>|Priloženo slika/.test(prompt) ? { odgovor: { pitanja: IZVUCENA } } : karticeIz(prompt, 1);
 
 test('ispitna pitanja iz .txt: Claude izdvaja, korisnik proverava i čuva; ostaju posle ponovnog otvaranja', async () => {
   const { strana, greske, pitanja, kontekst } = await novaStrana(claudeZaPitanja);
   await strana.setInputFiles('#pitanjaFajl', { name: 'Ispit jun.txt', mimeType: 'text/plain', buffer: Buffer.from('ISPITNA PITANJA\n1. Šta je ćelija?\n2. Koji su delovi ćelije\ni koja je uloga svakog?\n3. Šta je fotosinteza?\n') });
   await strana.waitForSelector('#skupIzmena:not([hidden])');
   assert.match(pitanja[0], /<tekst_iz_fajla>\nISPITNA PITANJA\n1\. Šta je ćelija\?/);
-  assert.equal(await strana.textContent('#pitanjaPoruka'), 'Pronađeno 3 pitanja. Proveri ih, ispravi ako treba i sačuvaj.');
+  assert.equal(await strana.textContent('#pitanjaPoruka'), 'Pronađeno: 3 pitanja. Proveri ih, ispravi ako treba i sačuvaj.');
   assert.equal(await strana.inputValue('#skupPitanja'), IZVUCENA.join('\n'));
   assert.equal(await strana.inputValue('#skupNaziv'), 'Ispit jun');
   await strana.fill('#skupPitanja', IZVUCENA.join('\n') + '\n4) Šta je hlorofil?');
@@ -656,7 +218,7 @@ test('ispitna pitanja iz .txt: Claude izdvaja, korisnik proverava i čuva; ostaj
   assert.equal(await strana.inputValue('#skupPitanja'), [...IZVUCENA, 'Šta je hlorofil?'].join('\n'));   // bez „4)“
   await strana.click('#skupOdustani');
   await strana.click('#skupoviLista button:has-text("Obriši")');
-  await strana.click('#skupoviLista button:has-text("Sigurno obriši?")');
+  await strana.click('#skupoviLista button:has-text("Potvrdi brisanje")');
   assert.equal(await strana.locator('#skupoviLista > li').count(), 0);
   assert.deepEqual(greske, []);
   await kontekst.close();
@@ -673,7 +235,7 @@ test('ispitna pitanja iz .docx, sa slika (po dve odjednom) i iz skeniranog PDF-a
   await strana.setInputFiles('#pitanjaFajl', [png, png, png]);
   await strana.waitForFunction(() => document.querySelector('#pitanjaPoruka').textContent.startsWith('Pronađeno'));
   assert.deepEqual(opcije.slice(1).map(o => o.slika), [2, 1]);
-  assert.equal(await strana.textContent('#pitanjaPoruka'), 'Pronađeno 6 pitanja. Proveri ih, ispravi ako treba i sačuvaj.');
+  assert.equal(await strana.textContent('#pitanjaPoruka'), 'Pronađeno: 6 pitanja. Proveri ih, ispravi ako treba i sačuvaj.');
 
   await strana.evaluate(() => { document.querySelector('#pitanjaPoruka').textContent = ''; });
   await strana.setInputFiles('#pitanjaFajl', join(KOREN, 'test/primeri/sken.pdf'));
@@ -684,290 +246,6 @@ test('ispitna pitanja iz .docx, sa slika (po dve odjednom) i iz skeniranog PDF-a
   await strana.setInputFiles('#pitanjaFajl', { name: 'stari.doc', mimeType: 'application/msword', buffer: Buffer.from('x') });
   await strana.waitForSelector('#pitanjaPoruka.err');
   assert.match(await strana.textContent('#pitanjaPoruka'), /stari Word format \(\.doc\)\. Sačuvaj ga kao \.docx ili PDF\./);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('kartice iz ispitnih pitanja: odgovori iz gradiva, redom pitanja, prijava pitanja bez odgovora; bez pitanja kao ranije', async () => {
-  const { strana, greske, pitanja, kontekst } = await novaStrana(claudeZaPitanja);
-  // Prvo obične kartice iz celog PDF-a: poglavlja postaju iskorišćena.
-  await spremiPdf(strana);
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  await strana.click('#pitanjaRucno');
-  await strana.fill('#skupNaziv', 'Jun');
-  await strana.fill('#skupPredmet', 'Biologija');
-  await strana.fill('#skupPitanja', IZVUCENA.join('\n'));
-  await strana.click('#skupSacuvaj');
-  await strana.waitForSelector('#pitanjaPoruka.ok');
-
-  // Isti PDF: skup je izabran (otvoren dokument), gustine nema, a nude se i iskorišćena poglavlja.
-  assert.equal(await strana.inputValue('#izborSkupa') !== '', true);
-  assert.equal(await strana.isHidden('#gustinaPolje'), true);
-  assert.equal(await strana.isHidden('#skrivenaPoglavlja'), true);
-  assert.ok(await strana.locator('#poglavlja input:checked').count() >= 2);
-  assert.equal(await strana.inputValue('#nazivSpila'), 'skripta: Jun');
-  const pre = pitanja.length;
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.warn');
-  assert.equal(pitanja.length, pre + 2);   // jedan deo gradiva + dopuna
-  const p = pitanja[pre];
-  assert.match(pitanja[pre + 1], /<ispitna_pitanja_bez_odgovora>\n3\. Šta je fotosinteza\?\n<\/ispitna_pitanja_bez_odgovora>/);
-  assert.match(pitanja[pre + 1], /odgovaraš iz svog znanja/);
-  assert.match(p, /<ispitna_pitanja>\n1\. Šta je ćelija\?\n2\. Koji su delovi ćelije i koja je uloga svakog\?\n3\. Šta je fotosinteza\?\n<\/ispitna_pitanja>/);
-  assert.match(p, /isključivo iz ovog teksta/);
-  assert.match(p, /podeli ga na više kartica/);
-  assert.match(p, /<tekst>\n## /);
-  assert.match(p, /"odgovori": \[\{"br": 1, "odgovor": "…"\}\]/);
-  assert.equal(await strana.textContent('#pravljenjePoruka'),
-    'Gotovo. U špilu „skripta: Jun“: 4 kartice. Odgovoreno ispitnih pitanja: 3 od 3. Za pitanje 3 odgovor nije nađen u gradivu, pa ga je napisao Claude iz svog znanja; te kartice su označene, proveri ih.');
-  await strana.click('.spil:has-text("skripta: Jun") button:has-text("Kartice")');
-  const k = await strana.locator('#izmenaLista textarea').evaluateAll(t => t.filter((_, i) => i % 2 === 0).map(x => x.value));
-  assert.deepEqual(k, ['Šta je ćelija?', 'Šta sadrži jedro?', 'Šta rade mitohondrije?', 'Šta je fotosinteza?']);   // redom, bez „van spiska“
-  await strana.click('#izmenaZatvori');
-
-  // Učenje: kartica van gradiva je označena.
-  await strana.click('.spil:has-text("skripta: Jun") button:has-text("Uči")');
-  for (let i = 0; i < 4; i++) {
-    const van = await strana.isVisible('#ucenjeVan');
-    assert.equal(van, (await strana.textContent('#ucenjePitanje')) === 'Šta je fotosinteza?');
-    await strana.keyboard.press('Space');
-    await strana.keyboard.press('3');
-  }
-  await strana.click('#zavrsiUcenje');
-
-  // PDF: sva pitanja sa celim odgovorima, oznaka za odgovor van gradiva, srpska slova.
-  await strana.click('.spil:has-text("skripta: Jun") button:has-text("Pitanja i odgovori (PDF)")');
-  await strana.waitForFunction(() => window.__preuzeto.some(f => f.filename.endsWith('.pdf')));
-  const pdf = await strana.evaluate(async () => {
-    const f = window.__preuzeto.find(x => x.filename.endsWith('.pdf'));
-    const dok = await pdfjsLib.getDocument({ data: new Uint8Array(await f.blob.arrayBuffer()) }).promise;
-    let tekst = '';
-    for (let i = 1; i <= dok.numPages; i++) tekst += (await (await dok.getPage(i)).getTextContent()).items.map(x => x.str).join(' ') + '\n';
-    return { ime: f.filename, tekst: tekst.replace(/\s+/g, ' ') };
-  });
-  assert.equal(pdf.ime, 'skripta - Jun - pitanja i odgovori.pdf');
-  assert.match(pdf.tekst, /skripta: Jun/);
-  assert.match(pdf.tekst, /Biologija · ispitna pitanja „Jun“ · odgovoreno 3 od 3/);
-  assert.match(pdf.tekst, /1\. Šta je ćelija\? Ćelija je osnovna jedinica građe i funkcije svih živih bića\./);
-  assert.match(pdf.tekst, /2\. Koji su delovi ćelije i koja je uloga svakog\? Jedro sadrži DNK\. Mitohondrije su mesto ćelijskog disanja\./);
-  assert.match(pdf.tekst, /3\. Šta je fotosinteza\? Odgovor nije iz gradiva: napisao ga je Claude iz svog znanja\. Proveri ga\. Fotosinteza je proces/);
-  assert.match(pdf.tekst, /strana 1 od 1/);
-
-  // Novo otvaranje istog PDF-a: skup je opet izabran (poslednji sačuvan), naziv i predmet ga prate.
-  await spremiPdf(strana);
-  assert.equal(await strana.inputValue('#nazivSpila'), 'skripta: Jun');
-  assert.equal(await strana.inputValue('#predmet'), 'Biologija');
-  assert.match(await strana.textContent('.spil:has-text("skripta: Jun") small'), /iz ispitnih pitanja „Jun“/);
-
-  // Bez pitanja: poglavlja iskorišćena običnim špilom su opet sakrivena (špil iz pitanja ih ne troši).
-  await strana.selectOption('#izborSkupa', '');
-  assert.equal(await strana.isHidden('#gustinaPolje'), false);
-  assert.equal(await strana.textContent('#skrivenaPoglavljaTekst'), 'Sva poglavlja ovog PDF-a su već u špilovima.');
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('dopuna van gradiva prekinuta ograničenjem: „Dovrši“ je završava kasnije, bez ponovnog slanja gradiva', async () => {
-  let ograniceno = true;
-  const { strana, greske, pitanja, kontekst } = await novaStrana(prompt =>
-    /<ispitna_pitanja_bez_odgovora>/.test(prompt) && ograniceno ? { greska: 'rate_limited', reason: 'usage_limit' } : claudeZaPitanja(prompt));
-  await spremiPdf(strana);
-  await strana.click('#pitanjaRucno');
-  await strana.fill('#skupNaziv', 'Jun');
-  await strana.fill('#skupPitanja', IZVUCENA.join('\n'));
-  await strana.click('#skupSacuvaj');
-  await strana.waitForSelector('#skupIzmena', { state: 'hidden' });
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.err');
-  assert.match(await strana.textContent('#pravljenjePoruka'), /Dostignuto je ograničenje.*Ostali su odgovori van gradiva: kasnije ponovo izaberi isti PDF i klikni „Dovrši“\./);
-  assert.equal(await strana.textContent('#nastavi'), 'Dovrši špil „skripta: Jun“: odgovori van gradiva');
-  ograniceno = false;
-  const pre = pitanja.length;
-  await strana.click('#nastavi');
-  await strana.waitForSelector('#pravljenjePoruka.warn');
-  assert.equal(pitanja.length, pre + 1);   // samo dopuna
-  assert.match(pitanja[pre], /<ispitna_pitanja_bez_odgovora>/);
-  assert.match(await strana.textContent('#pravljenjePoruka'), /Za pitanje 3 odgovor nije nađen u gradivu/);
-  assert.equal(await strana.isHidden('#nastavi'), true);
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-// ---------- Gost (Viewer) i rezervna kopija ----------
-
-test('gost bez prava pisanja: sve radi i čuva se u njegovom browseru, baza vlasnika ostaje prazna', async () => {
-  const { strana, greske, kontekst } = await novaStrana(uspeh(2), { pre: 'window.__gost = true' });
-  assert.equal(await strana.$eval('#gostNapomena', el => el.hidden), false);
-  await spremiPdf(strana);
-  await strana.waitForSelector('#gradivoPoruka.ok');
-  await strana.fill('#predmet', 'Istorija');
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  await strana.click('.spil button:has-text("Uči")');
-  await strana.keyboard.press('Space');
-  await strana.keyboard.press('4');
-  await strana.click('#zavrsiUcenje');
-  await strana.waitForTimeout(100);
-  await strana.reload();
-  await strana.waitForSelector('#veza', { state: 'hidden' });
-  assert.match(await strana.textContent('#spilovi'), /Istorija\s*skripta\s*2 kartice, za ponavljanje sada: 1/);
-  assert.match(await strana.textContent('#gradivoLista'), /skripta/);
-  assert.deepEqual(Object.keys(await baza(strana)), []);   // ništa u bazi artifakta (vlasnikovoj)
-  assert.deepEqual(greske, []);
-  await kontekst.close();
-});
-
-test('rezervna kopija: sve (špilovi sa napretkom, gradivo, pitanja, predmeti) prelazi na drugi uređaj, bez duplikata', async () => {
-  const { strana, greske, kontekst } = await novaStrana(uspeh(2));
-  await spremiPdf(strana);
-  await strana.fill('#predmet', 'Biologija');
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
-  await strana.click('.spil button:has-text("Uči")');
-  await strana.keyboard.press('Space');
-  await strana.keyboard.press('4');
-  await strana.click('#zavrsiUcenje');
-  await strana.click('#pitanjaRucno');
-  await strana.fill('#skupNaziv', 'Jun');
-  await strana.fill('#skupPitanja', 'Šta je ćelija?\nŠta je fotosinteza?');
-  await strana.click('#skupSacuvaj');
-  await strana.waitForSelector('#pitanjaPoruka.ok');
-  await strana.click('#kopijaIzvoz');
-  await strana.waitForFunction(() => window.__preuzeto.length === 1);
-  const { filename, tekst } = await strana.evaluate(() => window.__preuzeto[0]);
-  assert.match(filename, /^Fles kartice kopija \d{4}-\d{2}-\d{2}\.json$/);
-  const kopija = JSON.parse(tekst);
-  assert.equal(kopija.spilovi[0].kartice.length, 2);
-  assert.match(kopija.gradivo[0].tekst, /## Fotosinteza/);
-  await kontekst.close();
-
-  // Drugi uređaj, kao gost.
-  const drugi = await novaStrana(uspeh(1), { pre: 'window.__gost = true' });
-  const fajl = { name: filename, mimeType: 'application/json', buffer: Buffer.from(tekst) };
-  await drugi.strana.setInputFiles('#kopijaUvoz', fajl);
-  await drugi.strana.waitForSelector('#spiloviPoruka.ok');
-  assert.equal(await drugi.strana.textContent('#spiloviPoruka'), 'Vraćeno iz kopije: špilova: 1, gradiva: 1, skupova pitanja: 1.');
-  assert.match(await drugi.strana.textContent('#spilovi'), /Biologija\s*skripta\s*2 kartice, za ponavljanje sada: 1/);   // napredak je prešao
-  assert.match(await drugi.strana.textContent('#skupoviLista'), /Jun\s*Biologija, 2 pitanja/);
-  await drugi.strana.click('#gradivoLista button:has-text("Otvori")');
-  await drugi.strana.waitForSelector('#pdfRezultat:not([hidden])');
-  assert.notEqual(await drugi.strana.inputValue('#izborSkupa'), '');   // izabran je skup istog predmeta
-  await drugi.strana.selectOption('#izborSkupa', '');
-  assert.equal(await drugi.strana.textContent('#skrivenaPoglavljaTekst'), 'Sva poglavlja ovog PDF-a su već u špilovima.');
-  assert.deepEqual(await drugi.strana.locator('#predmetiLista option').evaluateAll(o => o.map(x => x.value)), ['Biologija']);
-  await drugi.strana.setInputFiles('#kopijaUvoz', fajl);
-  await drugi.strana.waitForFunction(() => document.querySelector('#spiloviPoruka').textContent.startsWith('Sve iz kopije'));
-  assert.equal(await drugi.strana.locator('.spil').count(), 1);
-  await drugi.strana.setInputFiles('#kopijaUvoz', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"a":1}') });
-  await drugi.strana.waitForSelector('#spiloviPoruka.err');
-  assert.equal(await drugi.strana.textContent('#spiloviPoruka'), 'Ovo nije rezervna kopija ove aplikacije.');
-
-  // Bez preuzimanja fajlova (gost samo za gledanje): kopija ide u clipboard, a vraća se nalepljivanjem.
-  await drugi.kontekst.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await drugi.strana.addInitScript('window.__bezPreuzimanja = true');
-  await drugi.strana.reload();
-  await drugi.strana.waitForSelector('#veza', { state: 'hidden' });
-  assert.equal(await drugi.strana.locator('.spil button:has-text("Izvezi CSV")').count(), 0);
-  await drugi.strana.click('#kopijaIzvoz');
-  await drugi.strana.waitForSelector('#spiloviPoruka.ok');
-  assert.match(await drugi.strana.textContent('#spiloviPoruka'), /^Rezervna kopija je kopirana/);
-  const izClipboarda = await drugi.strana.evaluate(() => navigator.clipboard.readText());
-  assert.equal(JSON.parse(izClipboarda).spilovi.length, 1);
-  await drugi.strana.click('#kopijaNalepi summary');
-  await drugi.strana.fill('#kopijaTekst', izClipboarda);
-  await drugi.strana.click('#kopijaVrati');
-  await drugi.strana.waitForFunction(() => document.querySelector('#spiloviPoruka').textContent.startsWith('Sve iz kopije'));
-  assert.deepEqual([...greske, ...drugi.greske], []);
-  await drugi.kontekst.close();
-});
-
-// ---------- Deljenje: vlasnikovo vide svi, tuđe samo njegov vlasnik ----------
-
-test('vlasnikovo gradivo, pitanja i špilovi (bez napretka) vide se kod gosta; gost dodaje sebi, a njegovo ostaje njegovo', async () => {
-  const v = await novaStrana(claudeZaPitanja);
-  assert.equal(await v.strana.$eval('#vlasnikNapomena', el => el.hidden), false);
-  await spremiPdf(v.strana);
-  await v.strana.waitForSelector('#gradivoPoruka.ok');
-  await v.strana.click('#pitanjaRucno');
-  await v.strana.fill('#skupNaziv', 'Jun');
-  await v.strana.fill('#skupPredmet', 'Biologija');
-  await v.strana.fill('#skupPitanja', IZVUCENA.join('\n'));
-  await v.strana.click('#skupSacuvaj');
-  await v.strana.waitForSelector('#skupIzmena', { state: 'hidden' });
-  await v.strana.click('#napravi');
-  await v.strana.waitForSelector('#pravljenjePoruka.warn');
-  await v.strana.click('.spil button:has-text("Uči")');   // vlasnikov napredak ne ide gostima
-  await v.strana.keyboard.press('Space');
-  await v.strana.keyboard.press('4');
-  await v.strana.click('#zavrsiUcenje');
-  await v.strana.waitForTimeout(2200);   // ogledalo špila se upisuje sa zakašnjenjem
-  const b = await baza(v.strana);
-  assert.ok(Object.keys(b).some(p => p.startsWith('deljeno/gradivo/knjige/')));
-  assert.ok(Object.keys(b).some(p => p.startsWith('deljeno/ispitna/skupovi/')));
-  const ogledalo = Object.keys(b).filter(p => /^deljeno\/spilovi\/spisak\/[^/]+\/kartice\//.test(p));
-  assert.equal(ogledalo.length, 1);
-  assert.ok(Object.values(b[ogledalo[0]].kartice).every(k => k.ef === undefined && k.ponavljanja === undefined));
-  await v.kontekst.close();
-
-  // Gost: vidi vlasnikovo, ne može da ga briše; sve svoje čuva u svom browseru.
-  const g = await novaStrana(claudeZaPitanja, { pre: 'window.__gost = true', baza: b });
-  assert.equal(await g.strana.$eval('#vlasnikNapomena', el => el.hidden), true);
-  assert.match(await g.strana.textContent('#gradivoLista'), /skripta.*od vlasnika aplikacije/);
-  assert.equal(await g.strana.locator('#gradivoLista button:has-text("Obriši")').count(), 0);
-  assert.match(await g.strana.textContent('#skupoviLista'), /Jun\s*Biologija, 3 pitanja, od vlasnika aplikacije/);
-  assert.equal(await g.strana.locator('#skupoviLista button:has-text("Obriši")').count(), 0);
-  assert.match(await g.strana.textContent('#odVlasnikaLista'), /skripta: Jun\s*Biologija, 4 kartice, ispitna pitanja „Jun“/);
-  assert.match(await g.strana.textContent('#spilovi'), /Još nema špilova/);
-
-  await g.strana.click('#odVlasnikaLista button:has-text("Dodaj sebi")');
-  await g.strana.waitForSelector('#spiloviPoruka.ok');
-  assert.equal(await g.strana.textContent('#spiloviPoruka'), 'Dodato u tvoje špilove: 4 kartice iz „skripta: Jun“.');
-  assert.equal(await g.strana.textContent('#odVlasnikaLista button'), 'Dodato');
-  assert.match(await g.strana.textContent('#spilovi'), /skripta: Jun\s*4 kartice, za ponavljanje sada: 4/);   // svoj napredak, od nule
-  assert.equal(await g.strana.locator('#spilovi .spil button:has-text("Pitanja i odgovori (PDF)")').count(), 1);
-
-  // Gost otvara vlasnikovo gradivo i pravi svoj špil; njegov skup pitanja je samo njegov.
-  await g.strana.click('#gradivoLista button:has-text("Otvori")');
-  await g.strana.waitForSelector('#pdfRezultat:not([hidden])');
-  await g.strana.selectOption('#izborSkupa', '');
-  await g.strana.fill('#nazivSpila', 'moj špil');
-  await g.strana.click('#napravi');
-  await g.strana.waitForSelector('#pravljenjePoruka.ok');
-  await g.strana.click('#skupoviLista button:has-text("Pitanja")');
-  await g.strana.fill('#skupNaziv', 'Moja pitanja');
-  await g.strana.click('#skupSacuvaj');
-  await g.strana.waitForSelector('#skupIzmena', { state: 'hidden' });
-  assert.equal(await g.strana.locator('#skupoviLista > li').count(), 2);   // vlasnikov ostaje, gostov je nov
-  assert.deepEqual(await baza(g.strana), b);   // ništa gostovo nije u bazi artifakta
-  await g.strana.reload();
-  await g.strana.waitForSelector('#veza', { state: 'hidden' });
-  assert.match(await g.strana.textContent('#spilovi'), /moj špil/);
-  assert.match(await g.strana.textContent('#skupoviLista'), /Moja pitanja/);
-  assert.deepEqual([...g.greske], []);
-  await g.kontekst.close();
-});
-
-test('vlasnikovo pre deljenja (u privatnom delu) prelazi u deljeni; obrisan špil briše i ogledalo', async () => {
-  // Stara baza: gradivo i pitanja u vlasnikovom privatnom delu.
-  const stara = {
-    'data/users/korisnik1/gradivo/knjige/abc': { ime: 'stara', brojStrana: 1, usteda: 0, upozorenje: '', izbaceno: [], sacuvano: 1, delova: 1 },
-    'data/users/korisnik1/gradivo/knjige/abc/tekst/0': { tekst: '## Naslov\nTekst.' },
-    'data/users/korisnik1/ispitna/skupovi/s1': { naziv: 'Stara pitanja', predmet: '', dodato: 1, pitanja: ['Šta?'] },
-  };
-  const { strana, greske, kontekst } = await novaStrana(uspeh(1), { baza: stara });
-  await strana.waitForTimeout(200);
-  const b = Object.keys(await baza(strana)).sort();
-  assert.deepEqual(b, ['deljeno/gradivo/knjige/abc', 'deljeno/gradivo/knjige/abc/tekst/0', 'deljeno/ispitna/skupovi/s1']);
-  assert.match(await strana.textContent('#gradivoLista'), /stara/);
-  await strana.setInputFiles('#uvozCsv', { name: 'reci.csv', mimeType: 'text/csv', buffer: Buffer.from('pas;dog\n') });
-  await strana.waitForSelector('#spiloviPoruka.ok');
-  await strana.waitForTimeout(2000);
-  assert.ok(Object.keys(await baza(strana)).some(p => p.startsWith('deljeno/spilovi/spisak/')));
-  await strana.click('.spil button:has-text("Obriši")');
-  await strana.click('.spil button:has-text("Sigurno obriši?")');
-  await strana.waitForTimeout(300);
-  assert.deepEqual(Object.keys(await baza(strana)).filter(p => p.startsWith('deljeno/spilovi/')), []);
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
@@ -988,7 +266,7 @@ const claudeZaSkriptu = (stani = () => false) => prompt => {
         dopuna: prvo ? 'Ćeliju je prvi opisao **Robert Huk**.' : '', slika: prvo ? { opis: 'Robert Huk (1635–1703)', pretraga: 'Robert Hooke' } : null }
       : { ukratko: ['Biljke prave glukozu.'], odgovor: 'Fotosinteza je proces u kom biljke prave **glukozu**.', dopuna: 'ne sme', slika: null } };
   }
-  return odgovor(1);
+  return karticeIz(prompt, 1);
 };
 const tekstPdf = (strana, ime) => strana.evaluate(async ime => {
   const f = window.__preuzeto.find(x => x.filename === ime);
@@ -1004,7 +282,6 @@ test('skripta za ispit: beleške iz gradiva, celi odgovori, nastavak posle preki
   assert.equal(await strana.isDisabled('#napraviSkriptu'), true);   // nema pitanja
   assert.equal(await strana.$eval('#skriptaBezPitanja', el => el.hidden), false);
   await spremiPdf(strana);
-  await strana.waitForSelector('#gradivoPoruka.ok');
   await strana.click('#pitanjaRucno');
   await strana.fill('#skupNaziv', 'Jun');
   await strana.fill('#skupPredmet', 'Biologija');
@@ -1025,7 +302,7 @@ test('skripta za ispit: beleške iz gradiva, celi odgovori, nastavak posle preki
   assert.match(beleskePitanja[0], /<tekst>\n## /);
   await strana.click('#skripteLista button:has-text("Nastavi")');
   await strana.waitForSelector('#skriptaPoruka.warn');
-  assert.equal(await strana.textContent('#skriptaPoruka'), 'Gotovo. Skripta „Skripta - Biologija“: odgovoreno 3 od 3. Za pitanje 3 gradivo nema odgovor, pa je ceo odgovor iz Claude-ovog znanja (označeno). Dopuna iz Claude-ovog znanja: pitanje 1 (označeno). Claude je predložio 1 sliku: dodaješ ih dugmetom „Slike“, nije obavezno. PDF se pravi dugmetom „PDF“.');
+  assert.equal(await strana.textContent('#skriptaPoruka'), 'Gotovo. Skripta „Skripta - Biologija“: odgovoreno 3 od 3. Za pitanje 3 gradivo nema odgovor, pa je ceo odgovor iz Claude-ovog znanja (označeno). Dopuna iz Claude-ovog znanja: pitanje 1 (označeno). Claude je predložio 1 sliku: dodaješ ih dugmetom „Slike“, nije obavezno. PDF se pravi dugmetom „PDF“, a kartice dugmetom „Napravi kartice“.');
   const posle = pitanja.slice(pre);
   assert.equal(posle.filter(p => /Pripremaš skriptu/.test(p)).length, 1);   // beleške samo jednom
   const odgovori = posle.filter(p => /Pišeš skriptu/.test(p));
@@ -1116,7 +393,7 @@ test('skripta za ispit: beleške iz gradiva, celi odgovori, nastavak posle preki
   // Gost vlasnika: vidi vlasnikovu skriptu i pravi PDF, ali je ne menja.
   const g = await novaStrana(uspeh(1), { pre: 'window.__gost = true', baza: b });
   assert.match(await g.strana.textContent('#skripteLista'), /odgovoreno 3 od 3, slike 1 od 2, sa interneta 2, od vlasnika aplikacije/);
-  assert.deepEqual(await g.strana.locator('#skripteLista button').allTextContents(), ['PDF']);
+  assert.deepEqual(await g.strana.locator('#skripteLista button').allTextContents(), ['PDF', 'Napravi kartice']);
   await g.strana.click('#skripteLista button:has-text("PDF")');
   await g.strana.waitForFunction(() => window.__preuzeto.some(f => f.filename.endsWith('.pdf')));
   assert.equal((await tekstPdf(g.strana, 'Skripta - Biologija.pdf')).slika, true);
@@ -1124,18 +401,586 @@ test('skripta za ispit: beleške iz gradiva, celi odgovori, nastavak posle preki
   await g.kontekst.close();
 });
 
-test('naziv skripte: „Skripta - predmet knjige“ od koje su pravljene kartice, inače predmet pitanja; ručni naziv ostaje', async () => {
-  const { strana, greske, kontekst } = await novaStrana(uspeh(2));
+test('skripta → kartice → učenje → izvoz → ponovo otvoreno; brisanje špila vraća „Napravi kartice“', async () => {
+  // Claude vraća i karticu za pitanje koje nije poslato: ona se odbacuje.
+  const { strana, greske, pitanja, kontekst } = await novaStrana(prompt => {
+    const r = karticeIz(prompt, 1);
+    r.odgovor.kartice.push({ br: 9, pitanje: 'Van spiska?', odgovor: 'Odbacuje se.' });
+    return r;
+  }, { baza: bazaSaSkriptom() });
+  assert.deepEqual(await strana.locator('#skripteLista button').allTextContents(), ['PDF', 'Napravi kartice', 'Dopuni sa interneta', 'Obriši']);
+  await napraviKartice(strana);
+  await gotovo(strana);
+  assert.equal(await porukaSkripte(strana), 'Gotovo. U špilu „Kartice - Biologija“: 3 kartice. Kartica iz dela odgovora koji nije iz gradiva: 1; označene su, proveri ih. Kartice su u koraku 4, Špilovi.');
+  assert.equal(pitanja.length, 1);
+  assert.match(pitanja[0], /Praviš fleš kartice za učenje za ispit iz skripte/);
+  assert.match(pitanja[0], /<pitanje br="1">\nŠta je ćelija\?\n<\/pitanje>\n<odgovor br="1">\nOdgovor 1\.\n\n<dopuna>\nDopuna 1\.\n<\/dopuna>\n\n<sa_interneta>\nSa interneta 1\.\n<\/sa_interneta>\n<\/odgovor>/);
+  assert.match(pitanja[0], /<odgovor br="3">\n<dopuna>\nOdgovor 3\.\n<\/dopuna>\n<\/odgovor>/);   // ceo odgovor van gradiva
+  assert.deepEqual(await spilovi(strana), ['Kartice - Biologija: 3 kartice, za ponavljanje sada: 3, iz skripte „Skripta - Biologija“']);
+  assert.equal(await strana.textContent('#spilovi .grupa'), 'Biologija');
+  assert.match(await strana.textContent('#skripteLista'), /kartice u špilu „Kartice - Biologija“/);
+  assert.equal(await strana.locator('#skripteLista button:has-text("kartice")').count(), 0);
+
+  await strana.click('.spil button:has-text("Uči")');
+  for (const [pitanje, ocena, van] of [['P1.1?', '1', false], ['P2.1?', '3', false], ['P3.1?', '4', true], ['P1.1?', '3', false]]) {
+    assert.equal(await strana.textContent('#ucenjePitanje'), pitanje);
+    assert.equal(await strana.isVisible('#ucenjeVan'), van);
+    await strana.keyboard.press('Space');
+    assert.equal(await strana.textContent('#ucenjeOdgovor'), pitanje.replace('P', 'O').replace('?', ''));
+    await strana.keyboard.press(ocena);
+  }
+  assert.match(await strana.textContent('#ucenjePitanje'), /Gotovo za sada. Ponovljeno: 4/);
+  await strana.click('#zavrsiUcenje');
+
+  await strana.click('.spil button:has-text("Izvezi CSV")');
+  await strana.waitForFunction(() => window.__preuzeto.length === 1);
+  const csv = await strana.evaluate(() => window.__preuzeto[0]);
+  assert.equal(csv.filename, 'Kartice - Biologija.csv');
+  assert.match(csv.tekst, /P1\.1\?;O1\.1\r\n/);
+
+  await strana.waitForTimeout(100);   // poslednji upis ocene
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.match(await strana.textContent('.spil small'), /^3 kartice, za ponavljanje sada: 0, iz skripte/);
+  await strana.click('.spil button:has-text("Obriši")');
+  await strana.click('.spil button:has-text("Potvrdi brisanje")');
+  assert.match(await strana.textContent('#spilovi'), /Još nema špilova\. Napravi ih iz skripte/);
+  assert.equal(await strana.locator('#skripteLista button:has-text("Napravi kartice")').count(), 1);   // skripta ostaje
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('van Claude-a: uputstvo da se otvori u Claude-u, ništa drugo', async () => {
+  const { strana, greske, kontekst } = await novaStrana(uspeh(1), { bezClaudea: true });
+  await strana.waitForSelector('#vanClaudea:not([hidden])');
+  assert.equal(await strana.isHidden('#pdf'), true);
+  assert.equal(await strana.isHidden('#spilovi'), true);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('gradivo: PDF se sređuje i čuva (bez Claude-a), tekst se preuzima, brisanje drugim klikom; sken bez OCR-a se odbija', async () => {
+  const { strana, greske, pitanja, kontekst } = await novaStrana(uspeh(1), { znakovaPoDokumentu: 100 });
+  await spremiPdf(strana, 'sken.pdf');
+  assert.match(await strana.textContent('#pdfPoruka'), /nema tekstualni sloj/);
+  assert.equal(await strana.locator('#gradivoLista > li').count(), 0);
   await spremiPdf(strana);
-  await strana.fill('#predmet', 'Ćelijska biologija');
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
+  assert.equal(await strana.textContent('#pdfPoruka'), '„skripta“ je sačuvano u gradivu (7 str.). Izbačeno kao deo bez gradiva: „Literatura“.');
+  await spremiPdf(strana);   // isti PDF drugi put: i dalje jedna stavka
+  assert.equal(await strana.locator('#gradivoLista > li').count(), 1);
+  assert.ok(Object.keys(await baza(strana)).filter(p => /\/gradivo\/knjige\/[^/]+\/tekst\//.test(p)).length > 3);   // tekst u više dokumenata
+  assert.equal(pitanja.length, 0);
+
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.match(await strana.textContent('#gradivoLista'), /skripta.*7 str\., sačuvano/);
+  await strana.click('#gradivoLista button:has-text("Tekst")');
+  await strana.waitForFunction(() => window.__preuzeto.length === 1);
+  const txt = await strana.evaluate(() => window.__preuzeto[0]);
+  assert.equal(txt.filename, 'skripta.txt');
+  assert.match(txt.tekst, /## Fotosinteza/);
+  assert.doesNotMatch(txt.tekst, /Literatura/);
+
+  await strana.click('#gradivoLista button:has-text("Obriši")');
+  assert.equal(await strana.locator('#gradivoLista > li').count(), 1);   // prvi klik samo pita
+  await strana.click('#gradivoLista button:has-text("Potvrdi brisanje")');
+  assert.equal(await strana.locator('#gradivoLista > li').count(), 0);
+  await strana.waitForTimeout(100);
+  assert.deepEqual(Object.keys(await baza(strana)).filter(p => p.includes('/gradivo/')), []);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('skripta iz više knjiga: obe se čitaju redom, predmet prelazi na obe, kartice iz te skripte', async () => {
+  const druga = {
+    'deljeno/gradivo/knjige/k2': { ime: 'Praktikum', brojStrana: 2, usteda: 0, upozorenje: '', izbaceno: [], sacuvano: 2, delova: 1 },
+    'deljeno/gradivo/knjige/k2/tekst/0': { tekst: '## Mitohondrije\nMitohondrije su mesto ćelijskog disanja.' },
+  };
+  const { strana, greske, pitanja, kontekst } = await novaStrana(claudeZaSkriptu(), { baza: druga });
+  await spremiPdf(strana);
   await strana.click('#pitanjaRucno');
   await strana.fill('#skupNaziv', 'Jun');
   await strana.fill('#skupPredmet', 'Biologija');
-  await strana.fill('#skupPitanja', 'Šta je ćelija?');
+  await strana.fill('#skupPitanja', PITANJA.join('\n'));
   await strana.click('#skupSacuvaj');
   await strana.waitForSelector('#pitanjaPoruka.ok');
+  assert.equal(await strana.locator('#skriptaGradivo input:checked').count(), 0);   // dve knjige bez predmeta: bira korisnik
+  await strana.check('#skriptaGradivo li:nth-child(1) input');
+  await strana.check('#skriptaGradivo li:nth-child(2) input');
+  assert.equal(await strana.textContent('#skriptaGradivoNapomena'), 'Izabrano knjiga: 2. Claude čita sve, redom.');
+  await strana.click('#napraviSkriptu');
+  await strana.waitForSelector('#skriptaPoruka.warn');
+  const beleske = pitanja.filter(p => /Pripremaš skriptu/.test(p));
+  assert.equal(beleske.length, 1);   // mala gradiva staju u jedan deo
+  assert.match(beleske[0], /Izvor: (skripta, Praktikum|Praktikum, skripta)/);
+  assert.match(beleske[0], /## Fotosinteza[\s\S]*Mitohondrije su mesto ćelijskog disanja|Mitohondrije su mesto ćelijskog disanja[\s\S]*## Fotosinteza/);
+  assert.match(await strana.textContent('#skripteLista'), /Skripta - Biologija\s*Biologija, odgovoreno 3 od 3, iz 2 knjige/);
+  assert.deepEqual((await strana.locator('#gradivoLista small').allTextContents()).map(t => t.split(',')[0]), ['Biologija', 'Biologija']);
+
+  await napraviKartice(strana);
+  await gotovo(strana);
+  assert.match(await porukaSkripte(strana), /^Gotovo\. U špilu „Kartice - Biologija“: 3 kartice\./);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('kartice: ograničenje korišćenja – napravljeno ostaje, „Nastavi kartice“ nastavlja od sledećeg dela', async () => {
+  let ograniceno = true;
+  const { strana, greske, pitanja, kontekst } = await novaStrana((p, i) => i === 2 && ograniceno ? { greska: 'rate_limited', reason: 'usage_limit' } : karticeIz(p, 1),
+    { baza: bazaSaSkriptom(), poGrupi: 1 });
+  await napraviKartice(strana);
+  await gotovo(strana);
+  assert.equal(await porukaSkripte(strana), 'Dostignuto je ograničenje korišćenja Claude-a na tvom nalogu. U špilu „Kartice - Biologija“: 1 kartica. Urađeno je sačuvano; kasnije klikni „Nastavi kartice“ kod ove skripte.');
+  assert.match(await strana.textContent('.spil small'), /napravljeno iz 1 od 3 dela skripte/);
+
+  ograniceno = false;
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  await napraviKartice(strana, 'Nastavi kartice');
+  await gotovo(strana);
+  assert.match(await porukaSkripte(strana), /^Gotovo\. U špilu „Kartice - Biologija“: 3 kartice\./);
+  assert.equal(pitanja.length, 4);   // drugi deo dvaput (jednom odbijen), ostali jednom
+  assert.match(pitanja[3], /<pitanje br="3">/);
+  assert.doesNotMatch(pitanja[3], /<pitanje br="2">/);
+  assert.equal(await strana.locator('#skripteLista button:has-text("kartice")').count(), 0);
+  assert.equal(await strana.locator('.spil').count(), 1);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('kartice: odbijen ili neispravan deo se preskače, ostali se prave; „Dopuni kartice“ ga ponovo pokušava', async () => {
+  let odbij = true;
+  const { strana, greske, pitanja, kontekst } = await novaStrana((p, i) => odbij && i === 2 ? { greska: 'refused' } : odbij && i === 3 ? { tekst: 'nije JSON' } : karticeIz(p, 2),
+    { baza: bazaSaSkriptom(), poGrupi: 1 });
+  await napraviKartice(strana);
+  await gotovo(strana);
+  assert.match(await porukaSkripte(strana), /^Gotovo\. U špilu „Kartice - Biologija“: 2 kartice\. Bez kartica: pitanja 2, 3; ponovo ih pokušava „Dopuni kartice“\./);
+  odbij = false;
+  await napraviKartice(strana, 'Dopuni kartice (2)');
+  await gotovo(strana);
+  assert.match(await porukaSkripte(strana), /^Gotovo\. U špilu „Kartice - Biologija“: 6 kartica\./);
+  assert.doesNotMatch(await porukaSkripte(strana), /Bez kartica/);
+  assert.equal(pitanja.length, 5);
+  assert.match(pitanja[3], /<pitanje br="2">/);
+  assert.equal(await strana.locator('#skripteLista button:has-text("kartice")').count(), 0);
+  await strana.click('.spil button:has-text("Kartice")');
+  assert.deepEqual((await strana.locator('#izmenaLista textarea').evaluateAll(t => t.map(x => x.value))).filter((_, i) => i % 2 === 0),
+    ['P1.1?', 'P1.2?', 'P2.1?', 'P2.2?', 'P3.1?', 'P3.2?']);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('kartice: Claude nije dozvoljen ili odbije sve – poruka, bez praznog špila', async () => {
+  let greska = 'not_granted';
+  const { strana, greske, kontekst } = await novaStrana(() => ({ greska }), { baza: bazaSaSkriptom() });
+  await napraviKartice(strana);
+  await gotovo(strana);
+  assert.match(await porukaSkripte(strana), /nije dozvoljeno da koristi Claude-a/);
+  assert.match(await porukaSkripte(strana), /Nije napravljena nijedna kartica\.$/);
+  greska = 'refused';
+  await napraviKartice(strana);
+  await gotovo(strana);
+  assert.equal(await porukaSkripte(strana), 'Gotovo. Nije napravljena nijedna kartica. Bez kartica: pitanja 1, 2, 3; ponovo ih pokušava „Dopuni kartice“. Kartice su u koraku 4, Špilovi.');
+  assert.match(await strana.textContent('#spilovi'), /Još nema špilova/);
+  assert.equal(await strana.locator('#skripteLista button:has-text("Napravi kartice")').count(), 1);
+  await strana.waitForTimeout(100);
+  assert.deepEqual(await spiloviUBazi(strana), []);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('kartice: otkazivanje čuva napravljeno; obrisan špil zaustavlja pravljenje i ne vraća se', async () => {
+  let z = zadrzan(2, 1);
+  const { strana, greske, pitanja, kontekst } = await novaStrana((p, i) => z.claude(p, i), { baza: bazaSaSkriptom(), poGrupi: 1 });
+  await napraviKartice(strana);
+  await strana.waitForFunction(() => document.querySelector('#skriptaPoruka').textContent.includes('deo 2'));
+  assert.equal(await strana.isDisabled('#skripteLista button:has-text("Nastavi kartice"), #skripteLista button:has-text("Napravi kartice")'), true);
+  await strana.click('#skriptaOtkazi');
+  await gotovo(strana);
+  assert.match(await porukaSkripte(strana), /^Otkazano\. U špilu „Kartice - Biologija“: 2 kartice\..*kasnije klikni „Nastavi kartice“/);
+  z.pusti();
+
+  z = zadrzan(2, 3);
+  await napraviKartice(strana, 'Nastavi kartice');
+  await strana.waitForFunction(() => document.querySelector('#skriptaPoruka').textContent.includes('deo 3'));
+  await strana.click('.spil button:has-text("Obriši")');
+  await strana.click('.spil button:has-text("Potvrdi brisanje")');
+  z.pusti();
+  await gotovo(strana);
+  assert.match(await porukaSkripte(strana), /je obrisan, pa je pravljenje kartica prekinuto/);
+  assert.equal(pitanja.length, 4);
+  await strana.waitForTimeout(100);
+  assert.deepEqual(await spiloviUBazi(strana), []);
+  assert.equal(await strana.locator('#skripteLista button:has-text("Napravi kartice")').count(), 1);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('radnje dok Claude pravi kartice ostaju: uvoz, učenje, novo gradivo; izmena ne briše kartice koje stignu posle', async () => {
+  const z = zadrzan(1, 1);
+  const { strana, greske, kontekst } = await novaStrana(z.claude, { baza: bazaSaSkriptom(), poGrupi: 1 });
+  await strana.setInputFiles('#uvozCsv', STARI_CSV);
+  await strana.waitForSelector('#spiloviPoruka.ok');
+  await napraviKartice(strana);
+  await strana.waitForFunction(() => document.querySelector('#skriptaPoruka').textContent.includes('deo 2'));
+  await strana.setInputFiles('#uvozCsv', { name: 'reci.csv', mimeType: 'text/csv', buffer: Buffer.from('pas;dog\n') });
+  await strana.waitForFunction(() => document.querySelector('#spiloviPoruka').textContent.includes('Uvezeno: 1 kartica'));
+  await strana.click('.spil:has-text("stari") button:has-text("Uči")');
+  await strana.keyboard.press('Space');
+  await strana.keyboard.press('4');
+  await strana.click('#zavrsiUcenje');
+  await spremiPdf(strana);   // novo gradivo dok traje
+  await strana.click('.spil:has-text("Kartice - Biologija") button:has-text("Kartice")');
+  z.pusti();
+  await gotovo(strana);
+  assert.match(await porukaSkripte(strana), /^Gotovo\. U špilu „Kartice - Biologija“: 3 kartice\./);
+  await strana.locator('#izmenaLista textarea').nth(1).fill('Izmenjeno');
+  await strana.click('#izmenaSacuvaj');
+  await strana.waitForTimeout(100);
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.deepEqual(await spilovi(strana), [
+    'Kartice - Biologija: 3 kartice, za ponavljanje sada: 3, iz skripte „Skripta - Biologija“',
+    'reci: 1 kartica, za ponavljanje sada: 1',   // „Bez predmeta“ je poslednja grupa; u grupi najnoviji prvi
+    'stari: 1 kartica, za ponavljanje sada: 0',
+  ]);
+  await strana.click('.spil:has-text("Kartice - Biologija") button:has-text("Kartice")');
+  const vrednosti = await strana.locator('#izmenaLista textarea').evaluateAll(t => t.map(x => x.value));
+  assert.deepEqual(vrednosti, ['P1.1?', 'Izmenjeno', 'P2.1?', 'O2.1', 'P3.1?', 'O3.1']);
+  assert.match(await strana.textContent('#gradivoLista'), /skripta/);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('uvoz CSV-a, izmena kartice i brisanje drugim klikom', async () => {
+  const { strana, greske, kontekst } = await novaStrana();
+  await strana.setInputFiles('#uvozCsv', { name: 'reci.csv', mimeType: 'text/csv', buffer: Buffer.from('pas;dog\n"mačka; ženska";cat\n') });
+  await strana.waitForSelector('#spiloviPoruka.ok');
+  assert.equal(await strana.textContent('#spiloviPoruka'), 'Uvezeno: 2 kartice.');
+  await strana.click('.spil button:has-text("Kartice")');
+  await strana.locator('#izmenaLista textarea').nth(1).fill('pas (životinja)');
+  await strana.click('#izmenaDodaj');
+  await strana.locator('#izmenaLista textarea').nth(0).fill('Novo?');
+  await strana.locator('#izmenaLista textarea').nth(1).fill('Da');
+  await strana.click('#izmenaSacuvaj');
+  await strana.waitForTimeout(100);
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  await strana.click('.spil button:has-text("Kartice")');
+  const vrednosti = await strana.locator('#izmenaLista textarea').evaluateAll(t => t.map(x => x.value));
+  assert.deepEqual(vrednosti, ['Novo?', 'Da', 'pas', 'pas (životinja)', 'mačka; ženska', 'cat']);
+  await strana.click('.spil button:has-text("Obriši")');
+  assert.equal(await strana.locator('.spil').count(), 1);   // prvi klik samo pita
+  await strana.click('.spil button:has-text("Potvrdi brisanje")');
+  assert.match(await strana.textContent('#spilovi'), /Još nema špilova/);
+  assert.equal(await strana.isHidden('#izmena'), true);
+  await strana.waitForTimeout(100);
+  assert.deepEqual(await spiloviUBazi(strana), []);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('više od 200 kartica: delovi u bazi, ocena menja samo svoj deo, redosled ostaje', async () => {
+  const { strana, greske, kontekst } = await novaStrana(uspeh(84), { baza: bazaSaSkriptom() });
+  await napraviKartice(strana);
+  await gotovo(strana);
+  let b = await baza(strana);
+  const delovi = Object.keys(b).filter(p => /^data\/users\/[^/]+\/[^/]+\/kartice\//.test(p)).sort();
+  assert.equal(delovi.length, 2);
+  assert.equal(Object.keys(b[delovi[0]].kartice).length, 200);
+  assert.equal(Object.keys(b[delovi[1]].kartice).length, 52);
+  await strana.click('.spil button:has-text("Uči")');
+  await strana.keyboard.press('Space');
+  await strana.keyboard.press('4');
+  await strana.waitForTimeout(100);
+  b = await baza(strana);
+  const ocenjene = Object.values(b[delovi[0]].kartice).filter(k => k.ponavljanja === 1);
+  assert.equal(ocenjene.length, 1);
+  assert.equal(ocenjene[0].pitanje, 'P1.1?');
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  await strana.click('.spil button:has-text("Kartice")');
+  const krajevi = await strana.locator('#izmenaLista textarea').evaluateAll(t => [t[0].value, t[t.length - 2].value]);
+  assert.deepEqual(krajevi, ['P1.1?', 'P3.84?']);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('puna baza: jasna greška, a ne „Gotovo“', async () => {
+  const { strana, greske, kontekst } = await novaStrana(uspeh(2), { baza: bazaSaSkriptom(), pre: 'window.__dbGreska = "quota_exceeded"' });
+  await napraviKartice(strana);
+  await gotovo(strana);
+  assert.match(await porukaSkripte(strana), /Baza aplikacije je puna/);
+  await strana.setInputFiles('#uvozCsv', STARI_CSV);
+  await strana.waitForSelector('#spiloviPoruka.err');
+  assert.match(await strana.textContent('#spiloviPoruka'), /Baza aplikacije je puna/);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('model: podrazumevano Haiku 5.5, izbor se pamti, a zamena drugim modelom se prijavljuje', async () => {
+  const { strana, greske, opcije, kontekst } = await novaStrana((p, i) => i === 2 ? { ...karticeIz(p, 1), zamena: true } : karticeIz(p, 1), { baza: bazaSaSkriptom() });
+  assert.equal(await strana.inputValue('#model'), 'claude-haiku-5-5');
+  assert.equal(await strana.isVisible('#model'), true);   // i bez ispitnih pitanja: model je i za kartice
+  await napraviKartice(strana);
+  await gotovo(strana);
+  assert.deepEqual(opcije[0], { model: 'claude-haiku-5-5', modelTier: 'quick' });
+  assert.doesNotMatch(await porukaSkripte(strana), /nije bio dostupan/);
+
+  await strana.selectOption('#model', 'claude-opus-5-5');
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.equal(await strana.inputValue('#model'), 'claude-opus-5-5');
+  await strana.click('.spil button:has-text("Obriši")');
+  await strana.click('.spil button:has-text("Potvrdi brisanje")');
+  await napraviKartice(strana);
+  await gotovo(strana);
+  assert.deepEqual(opcije[1], { model: 'claude-opus-5-5', modelTier: 'complex' });
+  assert.match(await porukaSkripte(strana), /Claude Opus 5\.5 nije bio dostupan za sve delove, pa je deo kartica napravio drugi Claude model istog nivoa\. Kartice su u koraku 4, Špilovi\.$/);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('odgovor sa tekstom oko JSON-a ili u ``` bloku se ipak čita', async () => {
+  const { strana, greske, kontekst } = await novaStrana((p, i) => {
+    const json = JSON.stringify(karticeIz(p, 1).odgovor);
+    return { tekst: i === 1 ? 'Evo kartica:\n```json\n' + json + '\n```' : 'Kartice: ' + json + ' Gotovo.' };
+  }, { baza: bazaSaSkriptom(), poGrupi: 2 });
+  await napraviKartice(strana);
+  await gotovo(strana);
+  assert.match(await porukaSkripte(strana), /^Gotovo\. U špilu „Kartice - Biologija“: 3 kartice\./);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('predmeti: iz skripte, grupisanje, izmena; zapamćen i kad špila nema', async () => {
+  const { strana, greske, kontekst } = await novaStrana(uspeh(1), { baza: bazaSaSkriptom() });
+  await napraviKartice(strana);
+  await gotovo(strana);
+  await strana.setInputFiles('#uvozCsv', { name: 'reci.csv', mimeType: 'text/csv', buffer: Buffer.from('pas;dog\n') });
+  await strana.waitForSelector('#spiloviPoruka.ok');
+  const spisak = () => strana.locator('#spilovi > li').evaluateAll(l => l.map(x => x.classList.contains('grupa') ? '# ' + x.textContent : x.querySelector('.ime').firstChild.textContent));
+  assert.deepEqual(await spisak(), ['# Biologija', 'Kartice - Biologija', '# Bez predmeta', 'reci']);
+
+  await strana.click('.spil:has-text("reci") button:has-text("Kartice")');
+  assert.equal(await strana.inputValue('#izmenaPredmet'), '');
+  await strana.fill('#izmenaPredmet', 'Engleski');
+  await strana.click('#izmenaSacuvaj');
+  await strana.click('.spil:has-text("Kartice - Biologija") button:has-text("Obriši")');
+  await strana.click('.spil:has-text("Kartice - Biologija") button:has-text("Potvrdi brisanje")');
+  await strana.waitForTimeout(100);
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.deepEqual(await spisak(), ['# Engleski', 'reci']);
+  assert.deepEqual(await strana.locator('#predmetiLista option').evaluateAll(o => o.map(x => x.value)), ['Biologija', 'Engleski']);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+// Stari špil napravljen direktno iz PDF-a (pre skripti), nedovršen: uči se, a ne nudi se nastavak.
+test('stari špilovi iz PDF-a i iz ispitnih pitanja ostaju: uče se, PDF pitanja i odgovora radi', async () => {
+  const stara = {
+    'data/users/korisnik1/s1': { naziv: 'skripta', predmet: '', napravljen: 1, izvor: { pdf: 'abc', poglavlja: [], otisak: 'abc', delova: 3, gotovo: 1, gustina: 'srednje', pitanja: null } },
+    'data/users/korisnik1/s1/kartice/0': { kartice: { a: { r: 0, pitanje: 'Staro?', odgovor: 'Da.', sledeci: 0 } } },
+    'data/users/korisnik1/s2': { naziv: 'Jun', predmet: '', napravljen: 2, izvor: { pdf: 'abc', delova: 1, gotovo: 1,
+      pitanja: { naziv: 'Jun', lista: ['Šta je ćelija?'], pokrivena: [1], odgovori: { 1: ['Osnovna jedinica.'] }, van: [], dopunjeno: true } } },
+    'data/users/korisnik1/s2/kartice/0': { kartice: { b: { r: 0, br: 1, pitanje: 'Ćelija?', odgovor: 'Jedinica.', sledeci: 0 } } },
+  };
+  const { strana, greske, kontekst } = await novaStrana(uspeh(1), { baza: stara });
+  assert.deepEqual(await spilovi(strana), [
+    'Jun: 1 kartica, za ponavljanje sada: 1, iz ispitnih pitanja „Jun“',
+    'skripta: 1 kartica, za ponavljanje sada: 1, napravljeno iz 1 od 3 dela PDF-a',
+  ]);
+  await strana.click('.spil:has-text("Jun") button:has-text("Pitanja i odgovori (PDF)")');
+  await strana.waitForFunction(() => window.__preuzeto.some(f => f.filename.endsWith('.pdf')));
+  await strana.click('.spil:has-text("skripta") button:has-text("Uči")');
+  assert.equal(await strana.textContent('#ucenjePitanje'), 'Staro?');
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+// Skup pitanja Jun (Biologija) i skripta iz jedinog gradiva, kroz aplikaciju (Claude: claudeZaSkriptu).
+async function skriptaKrozAplikaciju(strana, predmet = 'Biologija') {
+  await strana.click('#pitanjaRucno');
+  await strana.fill('#skupNaziv', 'Jun');
+  await strana.fill('#skupPredmet', predmet);
+  await strana.fill('#skupPitanja', PITANJA.join('\n'));
+  await strana.click('#skupSacuvaj');
+  await strana.waitForSelector('#skupIzmena', { state: 'hidden' });
+  await strana.click('#napraviSkriptu');
+  await strana.waitForSelector('#skriptaPoruka.warn');
+}
+
+test('gost bez prava pisanja: sve radi i čuva se u njegovom browseru, baza vlasnika ostaje prazna', async () => {
+  const { strana, greske, kontekst } = await novaStrana(claudeZaSkriptu(), { pre: 'window.__gost = true' });
+  assert.equal(await strana.$eval('#gostNapomena', el => el.hidden), false);
+  await spremiPdf(strana);
+  await skriptaKrozAplikaciju(strana, 'Istorija');
+  await napraviKartice(strana);
+  await gotovo(strana);
+  await strana.click('.spil button:has-text("Uči")');
+  await strana.keyboard.press('Space');
+  await strana.keyboard.press('4');
+  await strana.click('#zavrsiUcenje');
+  await strana.waitForTimeout(100);
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.match(await strana.textContent('#spilovi'), /Istorija\s*Kartice - Istorija\s*3 kartice, za ponavljanje sada: 2/);
+  assert.match(await strana.textContent('#gradivoLista'), /skripta/);
+  assert.match(await strana.textContent('#skripteLista'), /Skripta - Istorija/);
+  assert.deepEqual(Object.keys(await baza(strana)), []);   // ništa u bazi artifakta (vlasnikovoj)
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('rezervna kopija: sve (špilovi sa napretkom, gradivo, pitanja, skripte, predmeti) prelazi na drugi uređaj, bez duplikata', async () => {
+  const { strana, greske, kontekst } = await novaStrana(claudeZaSkriptu());
+  await spremiPdf(strana);
+  await skriptaKrozAplikaciju(strana);
+  await napraviKartice(strana);
+  await gotovo(strana);
+  await strana.click('.spil button:has-text("Uči")');
+  await strana.keyboard.press('Space');
+  await strana.keyboard.press('4');
+  await strana.click('#zavrsiUcenje');
+  await strana.click('#kopijaIzvoz');
+  await strana.waitForFunction(() => window.__preuzeto.length === 1);
+  const { filename, tekst } = await strana.evaluate(() => window.__preuzeto[0]);
+  assert.match(filename, /^Fles kartice kopija \d{4}-\d{2}-\d{2}\.json$/);
+  const kopija = JSON.parse(tekst);
+  assert.equal(kopija.spilovi[0].kartice.length, 3);
+  assert.match(kopija.gradivo[0].tekst, /## Fotosinteza/);
+  assert.equal(kopija.skripte.length, 1);
+  await kontekst.close();
+
+  // Drugi uređaj, kao gost.
+  const drugi = await novaStrana(uspeh(1), { pre: 'window.__gost = true' });
+  const fajl = { name: filename, mimeType: 'application/json', buffer: Buffer.from(tekst) };
+  await drugi.strana.setInputFiles('#kopijaUvoz', fajl);
+  await drugi.strana.waitForSelector('#spiloviPoruka.ok');
+  assert.equal(await drugi.strana.textContent('#spiloviPoruka'), 'Vraćeno iz kopije: špilova: 1, gradiva: 1, skupova pitanja: 1, skripti: 1.');
+  assert.match(await drugi.strana.textContent('#spilovi'), /Biologija\s*Kartice - Biologija\s*3 kartice, za ponavljanje sada: 2/);   // napredak je prešao
+  assert.match(await drugi.strana.textContent('#skupoviLista'), /Jun\s*Biologija, 3 pitanja/);
+  assert.match(await drugi.strana.textContent('#skripteLista'), /kartice u špilu „Kartice - Biologija“/);   // veza skripte i špila ostaje
+  assert.match(await drugi.strana.textContent('#gradivoLista'), /skripta\s*Biologija, 7 str\./);
+  assert.deepEqual(await drugi.strana.locator('#predmetiLista option').evaluateAll(o => o.map(x => x.value)), ['Biologija']);
+  await drugi.strana.setInputFiles('#kopijaUvoz', fajl);
+  await drugi.strana.waitForFunction(() => document.querySelector('#spiloviPoruka').textContent.startsWith('Sve iz kopije'));
+  assert.equal(await drugi.strana.locator('.spil').count(), 1);
+  await drugi.strana.setInputFiles('#kopijaUvoz', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"a":1}') });
+  await drugi.strana.waitForSelector('#spiloviPoruka.err');
+  assert.equal(await drugi.strana.textContent('#spiloviPoruka'), 'Ovo nije rezervna kopija ove aplikacije.');
+
+  // Bez preuzimanja fajlova (gost samo za gledanje): kopija ide u clipboard, a vraća se nalepljivanjem.
+  await drugi.kontekst.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await drugi.strana.addInitScript('window.__bezPreuzimanja = true');
+  await drugi.strana.reload();
+  await drugi.strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.equal(await drugi.strana.locator('.spil button:has-text("Izvezi CSV")').count(), 0);
+  assert.equal(await drugi.strana.locator('#gradivoLista button:has-text("Tekst")').count(), 0);
+  await drugi.strana.click('#kopijaIzvoz');
+  await drugi.strana.waitForSelector('#spiloviPoruka.ok');
+  assert.match(await drugi.strana.textContent('#spiloviPoruka'), /^Rezervna kopija je kopirana/);
+  const izClipboarda = await drugi.strana.evaluate(() => navigator.clipboard.readText());
+  assert.equal(JSON.parse(izClipboarda).spilovi.length, 1);
+  await drugi.strana.click('#kopijaNalepi summary');
+  await drugi.strana.fill('#kopijaTekst', izClipboarda);
+  await drugi.strana.click('#kopijaVrati');
+  await drugi.strana.waitForFunction(() => document.querySelector('#spiloviPoruka').textContent.startsWith('Sve iz kopije'));
+  assert.deepEqual([...greske, ...drugi.greske], []);
+  await drugi.kontekst.close();
+});
+
+// ---------- Deljenje: vlasnikovo vide svi, tuđe samo njegov vlasnik ----------
+
+test('vlasnikovo gradivo, pitanja, skripte i špilovi (bez napretka) vide se kod gosta; gost dodaje sebi i pravi svoje kartice', async () => {
+  const v = await novaStrana(claudeZaSkriptu());
+  assert.equal(await v.strana.$eval('#vlasnikNapomena', el => el.hidden), false);
+  await spremiPdf(v.strana);
+  await skriptaKrozAplikaciju(v.strana);
+  await napraviKartice(v.strana);
+  await gotovo(v.strana);
+  await v.strana.click('.spil button:has-text("Uči")');   // vlasnikov napredak ne ide gostima
+  await v.strana.keyboard.press('Space');
+  await v.strana.keyboard.press('4');
+  await v.strana.click('#zavrsiUcenje');
+  await v.strana.waitForTimeout(2200);   // ogledalo špila se upisuje sa zakašnjenjem
+  const b = await baza(v.strana);
+  for (const deo of ['gradivo/knjige', 'ispitna/skupovi', 'skripte/spisak']) assert.ok(Object.keys(b).some(p => p.startsWith(`deljeno/${deo}/`)), deo);
+  const ogledalo = Object.keys(b).filter(p => /^deljeno\/spilovi\/spisak\/[^/]+\/kartice\//.test(p));
+  assert.equal(ogledalo.length, 1);
+  assert.ok(Object.values(b[ogledalo[0]].kartice).every(k => k.ef === undefined && k.ponavljanja === undefined));
+  await v.kontekst.close();
+
+  // Gost: vidi vlasnikovo, ne može da ga briše; sve svoje čuva u svom browseru.
+  const g = await novaStrana(uspeh(2), { pre: 'window.__gost = true', baza: b });
+  assert.equal(await g.strana.$eval('#vlasnikNapomena', el => el.hidden), true);
+  assert.match(await g.strana.textContent('#gradivoLista'), /skripta.*od vlasnika aplikacije/);
+  assert.equal(await g.strana.locator('#gradivoLista button:has-text("Obriši")').count(), 0);
+  assert.match(await g.strana.textContent('#skupoviLista'), /Jun\s*Biologija, 3 pitanja, od vlasnika aplikacije/);
+  assert.equal(await g.strana.locator('#skupoviLista button:has-text("Obriši")').count(), 0);
+  assert.match(await g.strana.textContent('#odVlasnikaLista'), /Kartice - Biologija\s*Biologija, 3 kartice/);
+  assert.match(await g.strana.textContent('#spilovi'), /Još nema špilova/);
+
+  await g.strana.click('#odVlasnikaLista button:has-text("Dodaj sebi")');
+  await g.strana.waitForSelector('#spiloviPoruka.ok');
+  assert.equal(await g.strana.textContent('#spiloviPoruka'), 'Dodato u tvoje špilove: 3 kartice iz „Kartice - Biologija“.');
+  assert.equal(await g.strana.textContent('#odVlasnikaLista button'), 'Dodato');
+  assert.match(await g.strana.textContent('#spilovi'), /Kartice - Biologija\s*3 kartice, za ponavljanje sada: 3/);   // svoj napredak, od nule
+
+  // Iz vlasnikove skripte gost pravi i svoje kartice; vlasnikovu skriptu ne menja. Njegov skup pitanja je samo njegov.
+  assert.deepEqual(await g.strana.locator('#skripteLista button').allTextContents(), ['PDF', 'Napravi kartice']);
+  await napraviKartice(g.strana);
+  await gotovo(g.strana);
+  assert.match(await porukaSkripte(g.strana), /^Gotovo\. U špilu „Kartice - Biologija“: 6 kartica\./);
+  await g.strana.click('#skupoviLista button:has-text("Pitanja")');
+  await g.strana.fill('#skupNaziv', 'Moja pitanja');
+  await g.strana.click('#skupSacuvaj');
+  await g.strana.waitForSelector('#skupIzmena', { state: 'hidden' });
+  assert.equal(await g.strana.locator('#skupoviLista > li').count(), 2);   // vlasnikov ostaje, gostov je nov
+  assert.deepEqual(await baza(g.strana), b);   // ništa gostovo nije u bazi artifakta
+  await g.strana.reload();
+  await g.strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.equal(await g.strana.locator('.spil').count(), 2);
+  assert.match(await g.strana.textContent('#skupoviLista'), /Moja pitanja/);
+  assert.deepEqual([...g.greske], []);
+  await g.kontekst.close();
+});
+
+test('vlasnikovo pre deljenja (u privatnom delu) prelazi u deljeni; obrisan špil briše i ogledalo', async () => {
+  // Stara baza: gradivo i pitanja u vlasnikovom privatnom delu.
+  const stara = {
+    'data/users/korisnik1/gradivo/knjige/abc': { ime: 'stara', brojStrana: 1, usteda: 0, upozorenje: '', izbaceno: [], sacuvano: 1, delova: 1 },
+    'data/users/korisnik1/gradivo/knjige/abc/tekst/0': { tekst: '## Naslov\nTekst.' },
+    'data/users/korisnik1/ispitna/skupovi/s1': { naziv: 'Stara pitanja', predmet: '', dodato: 1, pitanja: ['Šta?'] },
+  };
+  const { strana, greske, kontekst } = await novaStrana(uspeh(1), { baza: stara });
+  await strana.waitForTimeout(200);
+  const b = Object.keys(await baza(strana)).sort();
+  assert.deepEqual(b, ['deljeno/gradivo/knjige/abc', 'deljeno/gradivo/knjige/abc/tekst/0', 'deljeno/ispitna/skupovi/s1']);
+  assert.match(await strana.textContent('#gradivoLista'), /stara/);
+  await strana.setInputFiles('#uvozCsv', { name: 'reci.csv', mimeType: 'text/csv', buffer: Buffer.from('pas;dog\n') });
+  await strana.waitForSelector('#spiloviPoruka.ok');
+  await strana.waitForTimeout(2000);
+  assert.ok(Object.keys(await baza(strana)).some(p => p.startsWith('deljeno/spilovi/spisak/')));
+  await strana.click('.spil button:has-text("Obriši")');
+  await strana.click('.spil button:has-text("Potvrdi brisanje")');
+  await strana.waitForTimeout(300);
+  assert.deepEqual(Object.keys(await baza(strana)).filter(p => p.startsWith('deljeno/spilovi/')), []);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('naziv skripte: „Skripta - predmet knjige“ (iz ranije skripte), inače predmet pitanja; ručni naziv ostaje', async () => {
+  const { strana, greske, kontekst } = await novaStrana(claudeZaSkriptu());
+  await spremiPdf(strana);
+  await skriptaKrozAplikaciju(strana, 'Ćelijska biologija');   // knjiga sada ima predmet
+  await strana.click('#pitanjaRucno');
+  await strana.fill('#skupNaziv', 'Septembar');
+  await strana.fill('#skupPredmet', 'Biologija');
+  await strana.fill('#skupPitanja', 'Šta je ćelija?');
+  await strana.click('#skupSacuvaj');
+  await strana.waitForSelector('#skupIzmena', { state: 'hidden' });
   assert.equal(await strana.inputValue('#skriptaNaziv'), 'Skripta - Ćelijska biologija');
   await strana.uncheck('#skriptaGradivo input');
   assert.equal(await strana.inputValue('#skriptaNaziv'), 'Skripta - Biologija');
@@ -1147,12 +992,12 @@ test('naziv skripte: „Skripta - predmet knjige“ od koje su pravljene kartice
 });
 
 test('kartice na rasklapanje: otvorena je jedna; na početku Gradivo, a kad ima špilova Špilovi; broj u naslovu', async () => {
-  const { strana, greske, kontekst } = await novaStrana(uspeh(2));
+  const { strana, greske, kontekst } = await novaStrana();
   const otvorene = () => strana.$$eval('details.panel', k => k.filter(x => x.open).map(x => x.id));
   assert.deepEqual(await otvorene(), ['panelGradivo']);
   await spremiPdf(strana);
-  await strana.click('#napravi');
-  await strana.waitForSelector('#pravljenjePoruka.ok');
+  await strana.setInputFiles('#uvozCsv', STARI_CSV);
+  await strana.waitForSelector('#spiloviPoruka.ok');
   assert.equal(await strana.textContent('#brojGradiva'), '(1)');
   assert.equal(await strana.textContent('#brojSpilova'), '(1)');
   assert.equal(await strana.textContent('#brojSkupova'), '');
@@ -1164,6 +1009,20 @@ test('kartice na rasklapanje: otvorena je jedna; na početku Gradivo, a kad ima 
   await strana.waitForSelector('#veza', { state: 'hidden' });
   await strana.waitForFunction(() => document.querySelector('#panelSpilovi').open);
   assert.deepEqual(await otvorene(), ['panelSpilovi']);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('razmak: dugmad ispod spiska (Učitaj PDF, Dodaj iz fajla) nisu zalepljena za spisak', async () => {
+  const { strana, greske, kontekst } = await novaStrana(uspeh(1), { baza: { ...bazaSaSkriptom(),
+    'deljeno/ispitna/skupovi/s1': { naziv: 'Jun', predmet: '', dodato: 1, pitanja: ['Šta?'] },
+    'deljeno/gradivo/knjige/k1': { ime: 'Udžbenik', brojStrana: 1, usteda: 0, upozorenje: '', izbaceno: [], sacuvano: 1, delova: 1 },
+    'deljeno/gradivo/knjige/k1/tekst/0': { tekst: 'Tekst.' } } });
+  for (const [panel, lista] of [['#panelGradivo', '#gradivoLista'], ['#ispitna', '#skupoviLista']]) {
+    await strana.locator(`${panel} > summary`).click();
+    const razmak = await strana.$eval(lista, el => el.nextElementSibling.getBoundingClientRect().top - el.getBoundingClientRect().bottom);
+    assert.ok(razmak >= 10, `${lista}: ${razmak}px`);
+  }
   assert.deepEqual(greske, []);
   await kontekst.close();
 });

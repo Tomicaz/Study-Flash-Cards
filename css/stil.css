@@ -167,6 +167,7 @@ details.panel > .sadrzaj { padding: 4px 16px 16px; }
 details.panel > .sadrzaj > .opis { margin: 0 0 12px; color: var(--muted); }
 .sadrzaj > .msg { margin-bottom: 12px; }
 .sadrzaj .spilovi:empty { display: none; }
+.sadrzaj > .spilovi:not(:empty) { margin-bottom: 12px; }   /* razmak od dugmadi ispod spiska (Učitaj PDF, Dodaj iz fajla…) */
 details.panel { overflow: clip; }
 :root { --lepljenje: 0px; --povrsina: linear-gradient(var(--surface), var(--surface)); }
 details.panel[open] > summary { position: sticky; top: calc(var(--lepljenje) + var(--vrh-kartice, 0px)); scroll-margin-top: calc(var(--lepljenje) + var(--vrh-kartice, 0px));
