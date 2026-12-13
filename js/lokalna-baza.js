@@ -1,6 +1,7 @@
 // Baza u ovom browseru (IndexedDB), za goste koji ne smeju da upisuju u bazu artifakta. Ima isti deo interfejsa kao
 // baza artifakta koji koristi skladiste.js: doc(put) / collection(put), get, set, update, delete; greške { code }.
-// Podaci ostaju samo na ovom uređaju, u ovom browseru.
+// Podaci ostaju samo na ovom uređaju, u ovom browseru. Kad browser ne da IndexedDB (privatni prozor, zabranjeno
+// čuvanje), memorijskaBaza radi isto, ali sve nestaje kad se strana zatvori.
 
 const PRODAVNICA = 'dokumenti';
 const objekat = v => v && typeof v === 'object' && !Array.isArray(v);
@@ -59,5 +60,31 @@ export async function lokalnaBaza(ime = 'fles-kartice') {
     }),
   });
 
+  return { doc, collection: kolekcija };
+}
+
+// Ista baza, ali samo u memoriji strane: za browser koji ne dozvoljava IndexedDB.
+export function memorijskaBaza() {
+  const docs = new Map();
+  const doc = put => ({
+    path: put, id: put.split('/').pop(),
+    get: async () => snimak(put, docs.get(put)),
+    set: async d => { docs.set(put, structuredClone(d)); },
+    update: async d => {
+      if (!docs.has(put)) throw { code: 'invalid_argument', message: `nema dokumenta ${put}` };
+      docs.set(put, spoji(docs.get(put), structuredClone(d)));
+    },
+    delete: async () => { docs.delete(put); },
+    collection: pod => kolekcija(`${put}/${pod}`),
+  });
+  const kolekcija = put => ({
+    path: put,
+    doc: id => doc(`${put}/${id}`),
+    get: async () => {
+      const lista = [...docs.keys()].filter(k => k.startsWith(`${put}/`) && !k.slice(put.length + 1).includes('/')).sort()
+        .map(k => snimak(k, docs.get(k)));
+      return { docs: lista, size: lista.length, empty: !lista.length };
+    },
+  });
   return { doc, collection: kolekcija };
 }

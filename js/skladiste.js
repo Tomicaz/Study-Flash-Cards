@@ -1,7 +1,8 @@
 // Špilovi se čuvaju u bazi ovog artifakta na claude.ai, u privatnom delu korisnika (data/users/<id>/): vidi ih samo on,
 // sa svakog uređaja na kom je prijavljen. Ni vlasnik artifakta ih ne vidi.
 // Gost koji ne sme da upisuje u bazu artifakta (pozvan kao Viewer, ili preko linka) čuva sve isto, ali u svom
-// browseru (lokalna-baza.js): ne zauzima bazu vlasnika i ostaje samo na tom uređaju.
+// browseru (lokalna-baza.js): ne zauzima bazu vlasnika i ostaje samo na tom uređaju. Browser bez IndexedDB-a: u memoriji.
+// Pravila baze: van data/users/ piše samo vlasnik; data/users/<id>/ piše svako ko sme da piše (Editor), samo svoj.
 //
 // Špil:     data/users/<id>/<spilId>                 { naziv, predmet, napravljen, izvor }
 //           izvor (špil iz skripte): { skripta: { id, naziv }, grupe: [{ pitanja: [br…] }], delova, gotovo, preskoceno: [br…] };
@@ -29,7 +30,7 @@
 // Ova strana je jedini izvor istine dok je otvorena: svaka izmena prvo menja špilove u memoriji, pa se upisuje u bazu,
 // i to jedan upis za drugim po dokumentu. Zato pravljenje kartica, učenje, uvoz i izmena ne gaze jedno drugo.
 import { novaKartica } from './ucenje.js';
-import { lokalnaBaza } from './lokalna-baza.js';
+import { lokalnaBaza, memorijskaBaza } from './lokalna-baza.js';
 
 const PO_DOKUMENTU = 200;
 let db = null, korisnik = null;
@@ -47,25 +48,24 @@ const ZNAKOVA_PO_DOKUMENTU = 100000;   // ćirilica je 2 bajta po znaku, pa doku
 export class GreskaSkladista extends Error {}
 const NEMA_MESTA = 'Baza aplikacije je puna. Izvezi i obriši špil koji ti ne treba, pa pokušaj ponovo.';
 
-// Povezivanje sa bazom: 'nalog' (baza artifakta, privatni deo korisnika), 'browser' (gost: baza u ovom browseru)
-// ili false (ni jedno ni drugo nije dostupno).
+// Povezivanje sa bazom: 'nalog' (baza artifakta, privatni deo korisnika), 'browser' (gost: baza u ovom browseru),
+// 'memorija' (gost u browseru koji ne čuva podatke: samo dok je strana otvorena) ili false (nema ni jednog ni drugog).
 export async function povezi(claude) {
   if (!claude?.use) return false;
   const [d, u] = await Promise.all([claude.use('db'), claude.use('user')]);
   zajednicka = d;
   vlasnik = !!(d && await u?.isOwner?.());
   const id = d && u ? await u.id() : null;
-  if (id && await smePisati(d, u, id)) { db = d; korisnik = id; return 'nalog'; }
-  try { db = await lokalnaBaza(); } catch { return false; }
+  if (id && (vlasnik || await smePisati(d, id))) { db = d; korisnik = id; return 'nalog'; }
   korisnik = 'gost';
-  return 'browser';
+  try { db = await lokalnaBaza(); return 'browser'; }
+  catch { db = memorijskaBaza(); return d ? 'memorija' : false; }
 }
 
-// Da li ovaj korisnik sme da upisuje u svoj deo baze artifakta. Platforma to kaže za članove; za goste ne kaže (null),
-// pa odlučuje probni upis: gost bez prava pisanja dobija invalid_argument.
-async function smePisati(d, u, id) {
-  const moze = await u.can?.('data.write');
-  if (moze !== null && moze !== undefined) return moze;
+// Da li ovaj korisnik sme da upisuje u SVOJ deo baze artifakta (data/users/<id>/). user.can('data.write') to ne kaže:
+// on govori o deljenim dokumentima, a njih po pravilu baze piše samo vlasnik. Zato odlučuje probni upis: ko nema pravo
+// (Viewer, gost iz druge organizacije) dobija invalid_argument.
+async function smePisati(d, id) {
   const proba = d.collection(`data/users/${id}`).doc(PROBA);
   try {
     await proba.set({ vreme: Date.now() });

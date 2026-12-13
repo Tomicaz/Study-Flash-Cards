@@ -65,7 +65,7 @@ function otisak(tekst) {
 
 // ---------- Veza sa Claude-om ----------
 
-let sample = null, downloads = null, spremno = false, limitiSlika = null, gost = false;   // gost: čuva u browseru   // limitiSlika: { maxCount, … } ili null
+let sample = null, downloads = null, spremno = false, limitiSlika = null, gost = false;   // gost: 'browser' ili 'memorija' (vidi povezi)   // limitiSlika: { maxCount, … } ili null
 
 async function pokreni() {
   const claude = window.claude;
@@ -78,7 +78,7 @@ async function pokreni() {
       sakrijOstalo();
       return;
     }
-    gost = baza === 'browser';
+    gost = baza === 'nalog' ? false : baza;
     await ucitaj();
   } catch (e) {
     poruka($('vezaPoruka'), `Špilovi ne mogu da se učitaju (${e?.code || e?.message || e}). Osveži stranu.`, 'err');
@@ -91,6 +91,9 @@ async function pokreni() {
   prikaziSkupove();
   prikaziSkripte();
   $('gostNapomena').hidden = !gost;
+  $('gostCuvanje').textContent = gost === 'memorija'
+    ? 'Ovaj browser ne dozvoljava čuvanje: ono što napraviš nestaje kad zatvoriš stranu. Pre zatvaranja sačuvaj rezervnu kopiju, ili otvori aplikaciju u drugom browseru.'
+    : 'Sve tvoje se čuva samo u ovom browseru, na ovom uređaju. Povremeno sačuvaj rezervnu kopiju.';
   $('vlasnikNapomena').hidden = !jeVlasnik();
   if (!sample) poruka($('skriptaPoruka'), 'Claude nije dostupan u ovom prikazu, pa se skripte i kartice ne mogu praviti. Učenje i uvoz CSV-a rade.', 'warn');
   prikaziSpilove();

@@ -38,10 +38,10 @@ const LAZNI_CLAUDE = `(() => {
   const spoji = (a, b) => { const r = { ...a }; for (const [k, v] of Object.entries(b)) r[k] = objekat(v) && objekat(r[k]) ? spoji(r[k], v) : v; return r; };
   const snimak = (path, d) => ({ id: path.split('/').pop(), exists: !!d, data: () => d && structuredClone(d), metadata: { fromCache: false, hasPendingWrites: false } });
   // window.__gost: posetilac bez prava pisanja (Viewer); platforma mu ne kaže pravo (can → null), upis se odbija.
-  // Kao pravilo prave baze: deljeno/ piše samo vlasnik (gost i nije vlasnik).
+  // Kao pravila prave baze: sve van data/users/ piše samo vlasnik; svoj deo (data/users/<id>/) piše i član (Editor).
   const provera = path => {
     if (window.__gost) throw { code: 'invalid_argument', message: 'bez prava pisanja' };
-    if (window.__clan && path.startsWith('deljeno/')) throw { code: 'invalid_argument', message: 'deljeno piše samo vlasnik' };
+    if (window.__clan && !path.startsWith('data/users/clan1/')) throw { code: 'invalid_argument', message: 'piše samo svoj deo' };
     if (window.__dbGreska) throw { code: window.__dbGreska, message: window.__dbGreska };
   };
   const doc = path => ({ path, id: path.split('/').pop(),
@@ -78,7 +78,8 @@ const LAZNI_CLAUDE = `(() => {
     user: {
       id: async () => window.__gost ? 'gost1' : window.__clan ? 'clan1' : 'korisnik1',
       isOwner: async () => !window.__gost && !window.__clan,
-      can: async ime => ime === 'data.write' ? (window.__gost ? null : true) : false,
+      // data.write: deljeni dokumenti, koje po pravilu baze piše samo vlasnik.
+      can: async ime => ime === 'data.write' ? (window.__gost ? null : !window.__clan) : false,
     }, sample, downloads };
   window.claude = { use: async ime => { await new Promise(r => setTimeout(r, 5)); return ime === 'downloads' && window.__bezPreuzimanja ? null : mogucnosti[ime] ?? null; } };
 })();`;
@@ -1077,6 +1078,49 @@ test('vlasnikovo gradivo, pitanja, skripte i špilovi (bez napretka) vide se kod
   assert.match(await g.strana.textContent('#skupoviLista'), /Moja pitanja/);
   assert.deepEqual([...g.greske], []);
   await g.kontekst.close();
+});
+
+// Vlasnikov špil (ogledalo bez napretka), kako ga vide drugi.
+const VLASNIKOV_SPIL = {
+  'deljeno/spilovi/spisak/s1': { naziv: 'Reči', predmet: 'Engleski', napravljen: 1, delova: 1, pitanja: null },
+  'deljeno/spilovi/spisak/s1/kartice/0': { kartice: { k1: { r: 0, pitanje: 'pas', odgovor: 'dog' }, k2: { r: 1, pitanje: 'mačka', odgovor: 'cat' } } },
+};
+
+test('član koji sme da piše samo svoj deo baze (npr. Editor): čuva u bazi artifakta, ne u browseru, i vidi vlasnikovo', async () => {
+  const { strana, greske, kontekst } = await novaStrana(uspeh(1), { pre: 'window.__clan = true', baza: VLASNIKOV_SPIL });
+  assert.equal(await strana.$eval('#gostNapomena', el => el.hidden), true);
+  await strana.click('#odVlasnikaLista button:has-text("Dodaj sebi")');
+  await strana.waitForSelector('#spiloviPoruka.ok');
+  await strana.setInputFiles('#uvozCsv', { name: 'moje.csv', mimeType: 'text/csv', buffer: Buffer.from('sto;table\n') });
+  await strana.waitForFunction(() => document.querySelectorAll('.spil').length === 2);
+  await strana.waitForTimeout(300);
+  const b = await baza(strana);
+  const nova = Object.keys(b).filter(p => !(p in VLASNIKOV_SPIL));
+  assert.ok(nova.length && nova.every(p => p.startsWith('data/users/clan1/')), nova.join());   // njegovo samo u njegovom delu
+  for (const [p, d] of Object.entries(VLASNIKOV_SPIL)) assert.deepEqual(b[p], d);   // vlasnikovo netaknuto
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.equal(await strana.locator('.spil').count(), 2);
+  assert.equal(await strana.textContent('#odVlasnikaLista button'), 'Dodato');
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('gost u browseru bez IndexedDB-a: vidi i uči vlasnikovo, svoje drži dok je strana otvorena, uz upozorenje', async () => {
+  const { strana, greske, kontekst } = await novaStrana(uspeh(1), {
+    pre: "window.__gost = true; Object.defineProperty(window, 'indexedDB', { value: undefined })", baza: VLASNIKOV_SPIL });
+  assert.equal(await strana.$eval('#gostNapomena', el => el.hidden), false);
+  assert.match(await strana.textContent('#gostNapomena'), /nestaje kad zatvoriš stranu/);
+  await strana.click('#odVlasnikaLista button:has-text("Dodaj sebi")');
+  await strana.waitForSelector('#spiloviPoruka.ok');
+  await strana.click('.spil button:has-text("Uči")');
+  await strana.keyboard.press('Space');
+  await strana.keyboard.press('3');
+  await strana.click('#zavrsiUcenje');
+  assert.match(await strana.textContent('#spilovi'), /Reči\s*2 kartice, za ponavljanje sada: 1/);
+  assert.deepEqual(await baza(strana), VLASNIKOV_SPIL);   // ništa u bazi artifakta
+  assert.deepEqual(greske, []);
+  await kontekst.close();
 });
 
 test('vlasnikovo pre deljenja (u privatnom delu) prelazi u deljeni; obrisan špil briše i ogledalo', async () => {
