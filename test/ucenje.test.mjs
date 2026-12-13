@@ -63,3 +63,13 @@ test('red za učenje: kad dospelih nema, kartice iz narednih 20 minuta („Opet�
   assert.deepEqual(redZaUcenje([opet, sutra], T + 1000).map(k => k.pitanje), ['a']);
   assert.deepEqual(redZaUcenje([sutra], T + 1000), []);
 });
+
+test('niz za učenje: sledeća je prva dospela koja nije već u nizu neocenjena', async () => {
+  const { sledecaUNizu } = await import('../js/ucenje.js');
+  const a = { ...novaKartica('a', ''), sledeci: T - 3 }, b = { ...novaKartica('b', ''), sledeci: T - 2 };
+  const c = { ...novaKartica('c', ''), sledeci: T + 5 * 60 * 1000 };   // „Opet“ pre 5 min: dolazi kad drugih nema
+  assert.equal(sledecaUNizu([b, a, c], new Set(), T).pitanje, 'a');
+  assert.equal(sledecaUNizu([b, a, c], new Set([a.id]), T).pitanje, 'b');
+  assert.equal(sledecaUNizu([b, a, c], new Set([a.id, b.id]), T), null);   // preskočene čekaju gore u nizu
+  assert.equal(sledecaUNizu([c], new Set(), T).pitanje, 'c');
+});

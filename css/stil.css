@@ -119,15 +119,40 @@ summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 .spil .dugmad, .stavka .dugmad { display: flex; flex-wrap: wrap; gap: 8px; }
 .prazno { color: var(--muted); }
 
-/* Učenje */
-.ucenje .kartica { min-height: 220px; display: grid; align-content: center; gap: 16px; padding: 24px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); text-align: center; font-size: 21px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ucenje .odgovor { padding-top: 16px; border-top: 1px dashed var(--line); font-weight: 600; }
-.ucenje .ocene { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
-.ucenje .ocene .btn { height: auto; min-height: 56px; flex-direction: column; gap: 0; padding: 6px; }
-.ucenje .ocene small { font-size: 13px; opacity: .9; }
-.ucenje .akcije { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; margin-top: 12px; }
-.ucenje .stanje { color: var(--muted); font-variant-numeric: tabular-nums; }
-@media (max-width: 520px) { .ucenje .ocene { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Učenje preko celog ekrana, kao Instagram Reels (app.js): niz kartica visokih kao ekran, pomeranje uvek staje na
+   jednoj kartici (scroll-snap) i ne preskače ih (snap-stop), ni brzim prevlačenjem ni točkićem. Strana ispod se ne
+   pomera dok je učenje otvoreno. Boje, okviri i dugmad su isti kao na ostatku strane (i u Fakturama). */
+html.ucenje-otvoreno { overflow: hidden; }
+.ucenje { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: var(--bg); }
+.ucenje-vrh { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 16px;
+  padding-top: max(10px, env(safe-area-inset-top)); background: var(--surface); border-bottom: 1px solid var(--line); border-top: 4px solid var(--boja-kartice); }
+.ucenje-naslov { min-width: 0; }
+.ucenje-naslov h2 { margin: 0; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ucenje .stanje { color: var(--muted); font-size: 15px; font-variant-numeric: tabular-nums; }
+.ucenje-vrh .btn { flex: none; height: 40px; }
+.ucenje > .msg { margin: 8px 16px 0; }
+.ucenje .niz { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-snap-type: y mandatory; scrollbar-width: none; outline: none; }
+.ucenje .niz::-webkit-scrollbar { display: none; }
+.slajd { height: 100%; scroll-snap-align: start; scroll-snap-stop: always; display: flex; flex-direction: column; gap: 12px;
+  width: 100%; max-width: 760px; margin: 0 auto; padding: 16px 16px max(16px, env(safe-area-inset-bottom)); }
+.slajd .kartica { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; justify-content: safe center; gap: 16px;
+  padding: 24px; border: 1px solid var(--line); border-top: 4px solid var(--boja-kartice); border-radius: 8px; background: var(--surface);
+  text-align: center; font-size: 21px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.slajd.novo .kartica { cursor: pointer; }
+.slajd .odgovor { padding-top: 16px; border-top: 1px dashed var(--line); font-weight: 600; }
+.slajd .savet, .slajd .napomena { color: var(--muted); font-size: 15px; }
+.slajd .oznaka-van { margin-bottom: 0; }
+.slajd .dole { display: grid; gap: 8px; }
+.slajd .dole > .btn { width: 100%; }
+.slajd .ocene { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.slajd .ocene .btn { height: auto; min-height: 56px; flex-direction: column; gap: 0; padding: 6px; }
+.slajd .ocene small { font-size: 13px; opacity: .9; }
+.slajd .ocenjeno { margin: 0; min-height: 44px; display: grid; place-items: center; color: var(--muted); text-align: center; }
+.slajd .uputstvo { margin: 0; color: var(--muted); font-size: 14px; text-align: center; }
+/* Uputstva za telefon (dodir) i za računar (miš): vidi se ono koje odgovara uređaju. */
+.slajd .mis { display: none; }
+@media (pointer: fine) { .slajd .mis { display: inline; } .slajd .dodir { display: none; } }
+@media (max-width: 520px) { .slajd .ocene { grid-template-columns: repeat(2, minmax(0, 1fr)); } .slajd .kartica { padding: 18px; font-size: 19px; } }
 
 /* Pregled i izmena kartica */
 .lista-kartica { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
