@@ -140,10 +140,13 @@ html.ucenje-otvoreno { overflow: hidden; }
   text-align: center; font-size: 21px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .slajd.novo .kartica { cursor: pointer; }
 .slajd .odgovor { padding-top: 16px; border-top: 1px dashed var(--line); font-weight: 600; }
-.slajd .savet, .slajd .napomena { color: var(--muted); font-size: 15px; }
 .slajd .oznaka-van { margin-bottom: 0; }
 .slajd .dole { display: grid; gap: 8px; }
 .slajd .dole > .btn { width: 100%; }
+/* Pokret dalje pre ocene: ocene kratko zatresu (dalje se ide tek posle ocene). */
+.slajd .ocene.podseti { animation: podseti .45s; }
+@keyframes podseti { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+@media (prefers-reduced-motion: reduce) { .slajd .ocene.podseti { animation: none; outline: 2px solid var(--accent); outline-offset: 3px; } }
 .slajd .ocene { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .slajd .ocene .btn { height: auto; min-height: 56px; flex-direction: column; gap: 0; padding: 6px; }
 .slajd .ocene small { font-size: 13px; opacity: .9; }

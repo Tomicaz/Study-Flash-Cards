@@ -15,7 +15,7 @@ js/tekst.js         čitanje i sređivanje teksta iz PDF-a, provera OCR-a, podel
 js/claude.js        modeli, uputstva Claude-u (beleške i odgovori skripte, kartice iz skripte, izdvajanje pitanja),
                     poziv Claude-a (sample), čitanje JSON-a, poruke o greškama na srpskom
 js/fajlovi.js       ispitna pitanja iz fajla: tekst iz PDF/DOCX/TXT (DOCX bez biblioteke), slike i skeniran PDF kao slike
-js/ucenje.js        ponavljanje u razmacima (SM-2, kao Anki) i sledeća kartica u nizu za učenje
+js/ucenje.js        ponavljanje u razmacima (SM-2, kao Anki)
 js/skladiste.js     baza artifakta (db) ili browser (gost), CSV, rezervna kopija; opis baze na vrhu fajla
 js/lokalna-baza.js  baza u browseru (IndexedDB) za goste, isti interfejs kao db
 js/pdf-izvoz.js     PDF skripte za ispit, i PDF pitanja i odgovora za stare špilove iz ispitnih pitanja (jsPDF)
@@ -62,18 +62,16 @@ latinicu, 2 za ćirilicu).
 
 ## Učenje preko celog ekrana
 
-Učenje izgleda kao Instagram Reels: preko celog ekrana je jedna kartica, a sledeća dolazi prevlačenjem prsta nagore
-(na računaru točkić, dodirna tabla ili strelice ↑ ↓, PageUp/PageDown). Pomeranje uvek staje tačno na kartici i ne
-preskače ih, ni brzim prevlačenjem ni zamahom po dodirnoj tabli; dugačak odgovor se prvo pomera sam, pa tek na kraju
-prelazi na sledeću karticu.
+Učenje izgleda kao Instagram Reels: preko celog ekrana je jedna kartica, bez dugmeta za odgovor. Prvi pokret nadole
+(prevlačenje prsta nagore, točkić, dodirna tabla, strelica ↓, PageDown, razmak ili Enter) prikazuje odgovor; isto radi
+i dodir (klik) na karticu. Ocena (dugme ili 1–4) čuva karticu, a kartica ostaje na ekranu sa ocenom; sledeća dolazi
+tek istim pokretom nadole. Dok kartica nije ocenjena, pokret dalje samo kratko zatrese dugmad za ocenu. Pomeranje uvek staje tačno na kartici, ni zamah po dodirnoj tabli ne
+preskače korak; dugačak odgovor se prvo pomera sam.
 
-- Dodir (klik) na karticu, dugme „Prikaži odgovor“ ili razmak/Enter prikazuju odgovor; ocena (dugme ili 1–4) čuva
-  karticu i sama prelazi na sledeću neocenjenu.
-- Kartica može da se preskoči bez ocene (prevlačenje dalje): ostaje gore u nizu i ne dolazi ponovo dok se ne oceni.
-  Nagore se vide i ocenjene kartice, sa ocenom i kad se vraćaju; ocena se ne menja.
-- Na kraju niza je uvek jedna još neviđena kartica (prva iz reda za učenje) ili „Gotovo za sada“, sa brojem preskočenih
-  i dugmetom „Idi na preskočene“. Pravi se iznova posle svake ocene i svakog minuta, pa kartica sa „Opet“ dođe kad
-  dospe. Escape ili „Završi učenje“ zatvaraju učenje.
+- Nagore (prevlačenje nadole, točkić, strelica ↑, PageUp) se vide ocenjene kartice, sa ocenom i kad se vraćaju; ocena
+  se ne menja. Pokret nadole vraća do kartice koja se uči.
+- Sledeća kartica je prva iz reda za učenje, ili „Gotovo za sada“ kad je red prazan; ta poruka se svakog minuta
+  proverava, pa kartica sa „Opet“ dođe kad dospe. Escape ili „Završi učenje“ zatvaraju učenje.
 
 ## Skripta za ispit
 

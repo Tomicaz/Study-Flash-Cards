@@ -434,6 +434,7 @@ test('skripta → kartice → učenje → izvoz → ponovo otvoreno; brisanje š
     await strana.keyboard.press('Space');
     assert.equal(await strana.textContent(TRENUTNA + ' .odgovor'), pitanje.replace('P', 'O').replace('?', ''));
     await strana.keyboard.press(ocena);
+    await strana.keyboard.press('ArrowDown');   // sledeća kartica dolazi tek pokretom nadole
   }
   await naKartici(strana, 'Gotovo za sada. Ponovljeno: 4.');
   await strana.click('#zavrsiUcenje');
@@ -456,78 +457,97 @@ test('skripta → kartice → učenje → izvoz → ponovo otvoreno; brisanje š
   await kontekst.close();
 });
 
-// Učenje kao Instagram Reels: jedna kartica preko celog ekrana; sledeća prevlačenjem/točkićem/strelicom, ocena sama
-// prelazi dalje, nagore se vide ocenjene (sa ocenom) i preskočene, koje se mogu i kasnije oceniti.
-test('učenje preko celog ekrana: kartica po kartica, preskakanje, povratak, kraj sa preskočenim', async () => {
+// Učenje kao Instagram Reels: jedna kartica preko celog ekrana, bez dugmeta za odgovor. Pokret nadole (točkić, zamah
+// po dodirnoj tabli, strelica) prvo prikazuje odgovor; posle ocene isti pokret vodi na sledeću, a bez ocene ne vodi; nagore su ocenjene.
+test('učenje preko celog ekrana: skrol prikazuje odgovor, dalje tek posle ocene, nagore ocenjene', async () => {
   const { strana, greske, kontekst } = await novaStrana(uspeh(1), { baza: bazaSaSkriptom() });
   await napraviKartice(strana);
   await gotovo(strana);
   await strana.click('.spil button:has-text("Uči")');
-  // Pokriva ceo ekran, strana ispod se ne pomera.
+  // Pokriva ceo ekran, strana ispod se ne pomera; u nizu je samo kartica koja se uči.
   const okvir = await strana.locator('#ucenje').boundingBox();
   const ekran = strana.viewportSize();
   assert.deepEqual([okvir.x, okvir.y, Math.round(okvir.width), Math.round(okvir.height)], [0, 0, ekran.width, ekran.height]);
   assert.equal(await strana.evaluate(() => getComputedStyle(document.documentElement).overflowY), 'hidden');
   const slajd = await strana.locator(TRENUTNA).boundingBox();
   assert.equal(Math.round(slajd.height), Math.round((await strana.locator('#ucenjeNiz').boundingBox()).height));
+  assert.equal(await strana.locator('#ucenjeNiz .slajd').count(), 1);
+  assert.equal(await strana.locator('#ucenje button:has-text("Prikaži odgovor")').count(), 0);
   assert.equal(await strana.textContent('#ucenjeStanje'), 'Preostalo: 3');
-  assert.match(await strana.textContent(TRENUTNA + ' .uputstvo'), /Točkić ili strelice/);
+  assert.equal(await strana.innerText(TRENUTNA + ' .uputstvo'), 'Točkić, strelica ↓ ili razmak za odgovor');
 
-  // Preskoči prvu (strelica nadole), oceni drugu (dodir na karticu pa ocena), treća je sledeća sama.
-  await strana.keyboard.press('ArrowDown');
-  await naKartici(strana, 'P2.1?');
-  await strana.click(TRENUTNA + ' .kartica');
-  assert.equal(await strana.textContent(TRENUTNA + ' .odgovor'), 'O2.1');
-  await strana.click(TRENUTNA + ' .ocene button:has-text("Dobro")');
-  await naKartici(strana, 'P3.1?');
-  assert.equal(await strana.textContent('#ucenjeStanje'), 'Preostalo: 2, ponovljeno: 1');
-
-  // Točkić: jedan pokret = jedna kartica nagore; ocenjena kartica pokazuje ocenu i ne ocenjuje se ponovo.
+  // Točkić nadole: odgovor, ne sledeća kartica.
   await strana.mouse.move(ekran.width / 2, ekran.height / 2);
+  await strana.mouse.wheel(0, 120);
+  await strana.waitForSelector(TRENUTNA + ' .odgovor');
+  assert.equal(await strana.textContent(TRENUTNA + ' .odgovor'), 'O1.1');
+  assert.equal(await strana.textContent(TRENUTNA + ' .pitanje'), 'P1.1?');
+  // Dalje bez ocene ne ide (zamah po tabli, strelica): ocene se zatresu, kartica ostaje.
+  await strana.waitForTimeout(200);
+  for (let i = 0; i < 30; i++) { await strana.mouse.wheel(0, 25); await strana.waitForTimeout(10); }
+  await strana.keyboard.press('ArrowDown');
+  await strana.waitForTimeout(300);
+  assert.equal(await strana.textContent(TRENUTNA + ' .pitanje'), 'P1.1?');
+  assert.equal(await strana.locator(TRENUTNA + ' .ocene.podseti').count(), 1);
+  assert.equal(await strana.locator('#ucenjeNiz .slajd').count(), 1);
+  assert.equal(await strana.innerText(TRENUTNA + ' .uputstvo'), 'Oceni karticu da pređeš na sledeću');
+  // Ocena dugmetom: kartica ostaje na ekranu sa ocenom, a sledeća dolazi tek točkićem nadole.
+  await strana.click(TRENUTNA + ' .ocene button:has-text("Dobro")');
+  await strana.waitForSelector(TRENUTNA + ' .ocenjeno');
+  await strana.waitForTimeout(300);
+  assert.equal(await strana.textContent(TRENUTNA + ' .pitanje'), 'P1.1?');
+  assert.equal(await strana.innerText(TRENUTNA + ' .uputstvo'), 'Točkić, strelica ↓ ili razmak za sledeću');
+  assert.equal(await strana.locator('#ucenjeNiz .slajd').count(), 2);
+  await strana.mouse.wheel(0, 120);
+  await naKartici(strana, 'P2.1?');
+  assert.equal(await strana.textContent('#ucenjeStanje'), 'Preostalo: 2, ponovljeno: 1');
+  await strana.keyboard.press('Space');
+  await strana.keyboard.press('1');   // Opet: vraća se za 10 minuta, pa dolazi kad drugih nema
+  await strana.keyboard.press('ArrowDown');
+  await naKartici(strana, 'P3.1?');
+
+  // Točkić nagore: ocenjena kartica sa ocenom, ne ocenjuje se ponovo; nadole se vraća na karticu koja se uči.
+  await strana.waitForTimeout(200);
   await strana.mouse.wheel(0, -300);
   await naKartici(strana, 'P2.1?');
-  assert.equal(await strana.textContent(TRENUTNA + ' .ocenjeno'), 'Ocena: Dobro. Ponovo za 1 dan.');
-  await strana.keyboard.press('1');
-  assert.equal(await strana.textContent(TRENUTNA + ' .ocenjeno'), 'Ocena: Dobro. Ponovo za 1 dan.');
-  // Zamah po dodirnoj tabli: mnogo malih pomeraka sa inercijom je i dalje samo jedna kartica.
-  await strana.waitForTimeout(200);   // novi pokret posle pauze
-  for (let i = 0; i < 30; i++) { await strana.mouse.wheel(0, 25); await strana.waitForTimeout(10); }
-  await naKartici(strana, 'P3.1?');
-  await strana.waitForTimeout(300);
-  assert.equal(await strana.textContent(TRENUTNA + ' .pitanje'), 'P3.1?');
-  await strana.keyboard.press('Space');
-  await strana.keyboard.press('4');
-
-  // Kraj: preskočena prva kartica čeka gore; „Idi na preskočene“ vodi na nju, a posle ocene kraj je „Gotovo“.
-  await strana.waitForSelector(TRENUTNA + '.kraj');
-  assert.match(await strana.textContent(TRENUTNA), /Gotovo za sada\. Ponovljeno: 2\.Preskočeno bez ocene: 1 kartica\. One čekaju gore u nizu\./);
-  await strana.click(TRENUTNA + ' button:has-text("Idi na preskočene")');
-  await naKartici(strana, 'P1.1?');
-  await strana.keyboard.press('Enter');
+  assert.equal(await strana.textContent(TRENUTNA + ' .ocenjeno'), 'Ocena: Opet. Ponovo za 10 min.');
   await strana.keyboard.press('3');
-  await strana.waitForFunction(() => document.querySelector('#ucenjeNiz .slajd.trenutni')?.classList.contains('kraj'));
-  assert.equal(await strana.textContent(TRENUTNA), 'Gotovo za sada. Ponovljeno: 3.Završi učenje');
-  assert.equal(await strana.locator('#ucenjeNiz .slajd').count(), 4);   // tri kartice i kraj, bez duplikata
+  assert.equal(await strana.textContent(TRENUTNA + ' .ocenjeno'), 'Ocena: Opet. Ponovo za 10 min.');
+  await strana.keyboard.press('ArrowUp');
+  await naKartici(strana, 'P1.1?');
+  await strana.keyboard.press('ArrowDown');
+  await naKartici(strana, 'P2.1?');
+  await strana.keyboard.press('ArrowDown');
+  await naKartici(strana, 'P3.1?');
+  assert.equal(await strana.locator(TRENUTNA + ' .odgovor').count(), 0);   // dolazak skrolom ne otkriva odgovor
+  await strana.keyboard.press('Enter');
+  await strana.keyboard.press('4');
+  await strana.keyboard.press('Space');
+  await naKartici(strana, 'P2.1?');   // kartica sa „Opet“, jer drugih nema
+  await strana.keyboard.press('Space');
+  await strana.keyboard.press('3');
+  await strana.keyboard.press('PageDown');
+  await naKartici(strana, 'Gotovo za sada. Ponovljeno: 4.');
+  assert.equal(await strana.locator('#ucenjeNiz .slajd').count(), 5);
   await strana.keyboard.press('Escape');
   assert.equal(await strana.isVisible('#ucenje'), false);
   assert.equal(await strana.evaluate(() => getComputedStyle(document.documentElement).overflowY), 'visible');
   await strana.waitForTimeout(100);   // poslednji upis ocene
-  const ponavljanja = Object.entries(await baza(strana)).filter(([p, d]) => p.startsWith('data/users/') && d.kartice).map(([, d]) => d).flatMap(d => Object.values(d.kartice)).map(k => k.ponavljanja).sort();
+  const ponavljanja = Object.entries(await baza(strana)).filter(([p, d]) => p.startsWith('data/users/') && d.kartice)
+    .flatMap(([, d]) => Object.values(d.kartice)).map(k => k.ponavljanja).sort();
   assert.deepEqual(ponavljanja, [1, 1, 1]);
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
 
-// Telefon: dodir na karticu prikazuje odgovor, prevlačenje prstom nagore vodi na sledeću (pravi dodir kroz Chromium).
-test('učenje na telefonu: dodir okreće karticu, prevlačenje prstom prelazi na sledeću', async () => {
+// Telefon: prevlačenje prstom nagore prikazuje odgovor, ponovo ne vodi dalje dok se ne oceni; posle ocene sledeća tek prevlačenjem,
+// a prevlačenje nadole vraća na ocenjenu (pravi dodir kroz Chromium).
+test('učenje na telefonu: prevlačenje prikazuje odgovor, dalje tek posle ocene', async () => {
   const { strana, greske, kontekst } = await novaStrana(uspeh(1), { baza: bazaSaSkriptom(), telefon: true });
   await napraviKartice(strana);
   await gotovo(strana);
   await strana.click('.spil button:has-text("Uči")');
-  assert.match(await strana.textContent(TRENUTNA + ' .uputstvo'), /Prevuci nagore za sledeću karticu/);
-  await strana.tap(TRENUTNA + ' .kartica');
-  assert.equal(await strana.textContent(TRENUTNA + ' .odgovor'), 'O1.1');
-  assert.equal(await strana.locator(TRENUTNA + ' .ocene button').count(), 4);
+  assert.equal(await strana.innerText(TRENUTNA + ' .uputstvo'), 'Prevuci nagore za odgovor');
   const cdp = await kontekst.newCDPSession(strana);
   // Prst od sredine ekrana pomera se za razliku (negativna: nagore) u koracima od 20 px, pa se diže.
   const prevuci = async razlika => {
@@ -536,17 +556,28 @@ test('učenje na telefonu: dodir okreće karticu, prevlačenje prstom prelazi na
     for (let d = 20; d <= Math.abs(razlika); d += 20) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', ...tacka(420 + Math.sign(razlika) * d) });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   };
-  await prevuci(-450);   // prst ide nagore: sledeća kartica
+  await prevuci(-300);
+  await strana.waitForSelector(TRENUTNA + ' .odgovor');
+  assert.equal(await strana.textContent(TRENUTNA + ' .odgovor'), 'O1.1');
+  await prevuci(-500);
+  await strana.waitForSelector(TRENUTNA + ' .ocene.podseti');
+  assert.equal(await strana.textContent(TRENUTNA + ' .pitanje'), 'P1.1?');
+  await strana.tap(TRENUTNA + ' .ocene button:has-text("Lako")');
+  await strana.waitForSelector(TRENUTNA + ' .ocenjeno');
+  await strana.waitForTimeout(300);
+  assert.equal(await strana.textContent(TRENUTNA + ' .pitanje'), 'P1.1?');   // posle ocene ostaje, sledeća tek prevlačenjem
+  assert.equal(await strana.innerText(TRENUTNA + ' .uputstvo'), 'Prevuci nagore za sledeću');
+  await prevuci(-300);
   await naKartici(strana, 'P2.1?');
   await strana.waitForFunction(() => { const n = document.querySelector('#ucenjeNiz'); return n.scrollTop === n.clientHeight; });   // stala tačno na kartici
-  await prevuci(450);    // nazad: prva je i dalje okrenuta, bez ocene
+  await strana.tap(TRENUTNA + ' .kartica');   // i dodir prikazuje odgovor
+  assert.equal(await strana.textContent(TRENUTNA + ' .odgovor'), 'O2.1');
+  await prevuci(400);   // nazad na ocenjenu
   await naKartici(strana, 'P1.1?');
-  await strana.tap(TRENUTNA + ' .ocene button:has-text("Lako")');
+  assert.match(await strana.textContent(TRENUTNA + ' .ocenjeno'), /^Ocena: Lako\./);
+  await prevuci(-400);
   await naKartici(strana, 'P2.1?');
-  await prevuci(-700);   // dugo i brzo prevlačenje ne preskače karticu
-  await naKartici(strana, 'P3.1?');
-  await strana.waitForTimeout(500);
-  assert.equal(await strana.textContent(TRENUTNA + ' .pitanje'), 'P3.1?');
+  assert.equal(await strana.locator('#ucenjeNiz .slajd').count(), 2);
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
