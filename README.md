@@ -15,7 +15,7 @@ js/tekst.js         čitanje i sređivanje teksta iz PDF-a, provera OCR-a, podel
 js/claude.js        modeli, uputstva Claude-u (beleške i odgovori skripte, kartice iz skripte, izdvajanje pitanja),
                     poziv Claude-a (sample), čitanje JSON-a, poruke o greškama na srpskom
 js/fajlovi.js       ispitna pitanja iz fajla: tekst iz PDF/DOCX/TXT (DOCX bez biblioteke), slike i skeniran PDF kao slike
-js/ucenje.js        ponavljanje u razmacima (SM-2, kao Anki)
+js/ucenje.js        ponavljanje u razmacima (SM-2, kao Anki) i sledeća kartica u nizu za učenje
 js/skladiste.js     baza artifakta (db) ili browser (gost), CSV, rezervna kopija; opis baze na vrhu fajla
 js/lokalna-baza.js  baza u browseru (IndexedDB) za goste, isti interfejs kao db
 js/pdf-izvoz.js     PDF skripte za ispit, i PDF pitanja i odgovora za stare špilove iz ispitnih pitanja (jsPDF)
@@ -47,10 +47,11 @@ Strana ima četiri kartice na rasklapanje, kao u Fakturama. Otvorena je jedna (n
 3. **Skripta za ispit.** Bira se skup pitanja i **jedna ili više knjiga** iz gradiva (knjige istog predmeta su unapred
    izabrane). Claude piše ceo odgovor na svako pitanje (vidi niže). Iz gotove skripte dugme **„Napravi kartice“** pravi
    špil (vidi „Kartice iz skripte“).
-4. **Špilovi i učenje.** Špilovi su grupisani po predmetu. Učenje sa ponavljanjem u razmacima (SM-2, kao Anki): Opet /
-   Teško / Dobro / Lako, tastatura razmak i 1–4. „Lako“: nova kartica za 4 dana, kasnije razmak × 1,3. „Teško“: razmak
-   × 0,8. Kartica sa odgovorom „Opet“ vraća se za 10 minuta; kad drugih nema, dolazi odmah (kao Anki „learn ahead“,
-   20 min). Izvoz u CSV (`pitanje;odgovor`) i uvoz CSV-a, za rezervnu kopiju i za Anki/Quizlet.
+4. **Špilovi i učenje.** Špilovi su grupisani po predmetu. Učenje sa ponavljanjem u razmacima (SM-2, kao Anki):
+   Opet / Teško / Dobro / Lako, tastatura razmak i 1–4 (vidi „Učenje preko celog ekrana“). „Lako“: nova kartica za 4 dana,
+   kasnije razmak × 1,3. „Teško“: razmak × 0,8. Kartica sa odgovorom „Opet“ vraća se za 10 minuta; kad drugih nema,
+   dolazi odmah (kao Anki „learn ahead“, 20 min). Izvoz u CSV (`pitanje;odgovor`) i uvoz CSV-a, za rezervnu kopiju i
+   za Anki/Quizlet.
 
 Svaka poruka Claude-u ide kroz mogućnost artifakta `sample` i troši ograničenje korišćenja korisnikovog naloga, kao
 poruke u četu; prvi put Claude pita korisnika da li dozvoljava aplikaciji da ga koristi. Model se bira: Claude Haiku 5.5
@@ -58,6 +59,21 @@ poruke u četu; prvi put Claude pita korisnika da li dozvoljava aplikaciji da ga
 kartice. Ako izabrani model nije dostupan na nalogu, Claude odgovara modelom istog nivoa (`quick`, `default`,
 `complex`), a aplikacija to javlja (`modelApplied`). Delovi teksta se mere procenom tokena (3 znaka po tokenu za
 latinicu, 2 za ćirilicu).
+
+## Učenje preko celog ekrana
+
+Učenje izgleda kao Instagram Reels: preko celog ekrana je jedna kartica, a sledeća dolazi prevlačenjem prsta nagore
+(na računaru točkić, dodirna tabla ili strelice ↑ ↓, PageUp/PageDown). Pomeranje uvek staje tačno na kartici i ne
+preskače ih, ni brzim prevlačenjem ni zamahom po dodirnoj tabli; dugačak odgovor se prvo pomera sam, pa tek na kraju
+prelazi na sledeću karticu.
+
+- Dodir (klik) na karticu, dugme „Prikaži odgovor“ ili razmak/Enter prikazuju odgovor; ocena (dugme ili 1–4) čuva
+  karticu i sama prelazi na sledeću neocenjenu.
+- Kartica može da se preskoči bez ocene (prevlačenje dalje): ostaje gore u nizu i ne dolazi ponovo dok se ne oceni.
+  Nagore se vide i ocenjene kartice, sa ocenom i kad se vraćaju; ocena se ne menja.
+- Na kraju niza je uvek jedna još neviđena kartica (prva iz reda za učenje) ili „Gotovo za sada“, sa brojem preskočenih
+  i dugmetom „Idi na preskočene“. Pravi se iznova posle svake ocene i svakog minuta, pa kartica sa „Opet“ dođe kad
+  dospe. Escape ili „Završi učenje“ zatvaraju učenje.
 
 ## Skripta za ispit
 

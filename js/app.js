@@ -6,7 +6,7 @@ import { MODELI, model, karticeIzSkripte, izvuciPitanja, izvodZaDeo, napisiOdgov
 import { procitajFajlove } from './fajlovi.js';
 import { pdfPitanja, pdfSkripta } from './pdf-izvoz.js';
 import { porukaZaCet, procitajDopunu } from './most.js';
-import { novaKartica, oceni, redZaUcenje, opisRazmaka, OCENE } from './ucenje.js';
+import { novaKartica, oceni, redZaUcenje, opisRazmaka, sledecaUNizu, OCENE } from './ucenje.js';
 import { povezi, ucitaj, sviSpilovi, nadji, predmeti, napraviSpil, izmeniPredmet, izmeniIzvor, rezervnaKopija, vratiKopiju, jeVlasnik, deljeniSpiskovi, noveZaMene, dodajSebi, sviSkupovi, nadjiSkup, sacuvajSkup, obrisiSkup, svoGradivo, sacuvajGradivo, procitajGradivo, obrisiGradivo, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv,
   GreskaSkladista, sveSkripte, nadjiSkriptu, novaSkripta, izmeniSkriptu, sacuvajIzvod, procitajIzvode, sacuvajOdgovor, procitajOdgovore,
   sacuvajSliku, obrisiSliku, procitajSlike, obrisiSkriptu, sacuvajDopunu } from './skladiste.js';
@@ -993,75 +993,197 @@ $('izmenaSacuvaj').addEventListener('click', () => {
 });
 
 // ---------- Učenje ----------
+// Preko celog ekrana, kao Instagram Reels: kartice stoje jedna ispod druge, svaka visoka kao ekran, a prevlačenje
+// nagore (točkić, strelica nadole) prelazi na sledeću; nagore se vide već ocenjene i preskočene. Dodir na karticu
+// (razmak) prikazuje odgovor, ocena (1–4) čuva i sama prelazi na sledeću neocenjenu. Na kraju niza je uvek jedan slajd koji još
+// nije viđen: sledeća kartica iz reda za učenje ili „Gotovo“; on se pravi iznova posle svake ocene, jer ocena menja red.
 
-let ucenje = null;   // { spilId, trenutna, uradjeno }
+let ucenje = null;   // { spilId, slajdovi: [{ el, kartica, stanje, buduci }], trenutni, uradjeno }
+const glatko = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 
 function pocniUcenje(spilId) {
-  ucenje = { spilId, uradjeno: 0 };
+  ucenje = { spilId, slajdovi: [], trenutni: 0, uradjeno: 0 };
+  poruka($('ucenjePoruka'), '');
+  $('ucenjeNiz').replaceChildren();
   $('ucenje').hidden = false;
-  sledecaKartica();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  document.documentElement.classList.add('ucenje-otvoreno');   // strana ispod se ne pomera
+  $('ucenjeNiz').scrollTop = 0;
+  dodajBuduci();
+  potvrdiTrenutni();
+  $('ucenjeNiz').focus({ preventScroll: true });
 }
 
-function sledecaKartica() {
+function zavrsiUcenje() {
+  $('ucenje').hidden = true;
+  document.documentElement.classList.remove('ucenje-otvoreno');
+  ucenje = null;
+  prikaziSpilove();
+}
+
+// Kartice koje stoje u nizu neocenjene (trenutna i preskočene): ne dolaze ponovo dok se ne ocene.
+const uNizu = () => new Set(ucenje.slajdovi.filter(sl => sl.kartica && sl.stanje !== 'ocenjena' && !sl.buduci).map(sl => sl.kartica.id));
+const preskocene = () => ucenje.slajdovi.filter((sl, i) => sl.kartica && sl.stanje !== 'ocenjena' && !sl.buduci && i !== ucenje.trenutni);
+
+function dodajBuduci() {
+  const sl = { el: document.createElement('article'), buduci: true };
+  ucenje.slajdovi.push(sl);
+  $('ucenjeNiz').append(sl.el);
+  osveziBuduci();
+}
+
+// Poslednji slajd (još neviđen, ili „Gotovo“ na kome se stoji) pravi se iznova iz trenutnog reda za učenje.
+function osveziBuduci() {
+  const sl = ucenje.slajdovi.at(-1);
+  if (!sl.buduci && sl.stanje !== 'kraj') return;
   const s = nadji(ucenje.spilId);
-  const red = s ? redZaUcenje(s.kartice) : [];
-  $('ucenjeNaslov').textContent = `Učenje: ${s?.naziv || ''}`;
-  if (!red.length) {
-    $('ucenjePitanje').textContent = ucenje.uradjeno ? `Gotovo za sada. Ponovljeno: ${broj(ucenje.uradjeno)}.` : 'Nema kartica za ponavljanje.';
-    $('ucenjeOdgovor').hidden = true;
-    $('prikaziRed').hidden = true;
-    $('ocene').hidden = true;
-    $('ucenjeVan').hidden = true;
-    $('ucenjeStanje').textContent = '';
-    ucenje.trenutna = null;
-    prikaziSpilove();
+  const k = s ? sledecaUNizu(s.kartice, uNizu()) : null;
+  if (k && sl.kartica?.id === k.id && sl.stanje === 'novo') return;   // ista kartica: ne crta se ponovo
+  Object.assign(sl, { kartica: k, stanje: k ? 'novo' : 'kraj', buduci: true });
+  nacrtaj(sl);
+  // „Gotovo“ na kome se stoji postao je kartica (npr. dospela je kartica sa „Opet“): sada je ona trenutna.
+  if (k && ucenje.slajdovi.length - 1 === ucenje.trenutni) potvrdiTrenutni();
+}
+
+// Slajd na kome se stoji je viđen: kartica ulazi u niz, a iza nje se pravi novi budući slajd.
+function potvrdiTrenutni() {
+  const sl = ucenje.slajdovi[ucenje.trenutni];
+  ucenje.slajdovi.forEach((x, i) => x.el.classList.toggle('trenutni', i === ucenje.trenutni));
+  // Fokus ostao na dugmetu kartice koja je otišla sa ekrana: tastatura (razmak, Enter, 1–4) važi za karticu na ekranu.
+  if (document.activeElement?.closest('.slajd') && !sl.el.contains(document.activeElement)) $('ucenjeNiz').focus({ preventScroll: true });
+  if (sl.buduci && sl.kartica) { sl.buduci = false; dodajBuduci(); }
+  else if (sl.stanje === 'kraj') nacrtaj(sl);   // broj preskočenih
+  stanjeUcenja();
+}
+
+function stanjeUcenja() {
+  const s = nadji(ucenje.spilId);
+  $('ucenjeNaslov').textContent = s?.naziv || 'Učenje';
+  const delovi = [`Preostalo: ${broj(s ? redZaUcenje(s.kartice).length : 0)}`];
+  if (ucenje.uradjeno) delovi.push(`ponovljeno: ${broj(ucenje.uradjeno)}`);
+  $('ucenjeStanje').textContent = delovi.join(', ');
+}
+
+function nacrtaj(sl) {
+  const el = sl.el, k = sl.kartica;
+  el.className = `slajd ${sl.stanje}` + (ucenje.slajdovi.indexOf(sl) === ucenje.trenutni ? ' trenutni' : '');
+  el.replaceChildren();
+  const lice = Object.assign(document.createElement('div'), { className: 'kartica' });
+  const dole = Object.assign(document.createElement('div'), { className: 'dole' });
+  el.append(lice, dole);
+  const dugme = (tekst, boja, radnja) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', className: `btn ${boja}`.trim(), textContent: tekst });
+    b.addEventListener('click', radnja);
+    return b;
+  };
+  if (sl.stanje === 'kraj') {
+    const prvaPreskocena = preskocene()[0];
+    lice.append(Object.assign(document.createElement('div'), { className: 'pitanje',
+      textContent: ucenje.uradjeno ? `Gotovo za sada. Ponovljeno: ${broj(ucenje.uradjeno)}.` : 'Nema kartica za ponavljanje.' }));
+    if (prvaPreskocena) {
+      lice.append(Object.assign(document.createElement('p'), { className: 'napomena',
+        textContent: `Preskočeno bez ocene: ${kartica(preskocene().length)}. One čekaju gore u nizu.` }));
+      dole.append(dugme('Idi na preskočene', 'plava', () => idiNa(ucenje.slajdovi.indexOf(prvaPreskocena))));
+    }
+    dole.append(dugme('Završi učenje', 'zelena', zavrsiUcenje));
     return;
   }
-  ucenje.trenutna = red[0];
-  $('ucenjeVan').hidden = !red[0].van;
-  $('ucenjePitanje').textContent = red[0].pitanje;
-  $('ucenjeOdgovor').textContent = red[0].odgovor;
-  $('ucenjeOdgovor').hidden = true;
-  $('prikaziRed').hidden = false;
-  $('ocene').hidden = true;
-  $('ucenjeStanje').textContent = `Preostalo: ${broj(red.length)}`;
-  $('prikaziOdgovor').focus({ preventScroll: true });
+  if (k.van) lice.append(Object.assign(document.createElement('div'), { className: 'oznaka-van', textContent: 'Odgovor nije iz gradiva (napisao ga je Claude): proveri ga.' }));
+  lice.append(Object.assign(document.createElement('div'), { className: 'pitanje', textContent: k.pitanje }));
+  if (sl.stanje === 'novo') {
+    lice.append(Object.assign(document.createElement('div'), { className: 'savet',
+      innerHTML: '<span class="dodir">Dodirni karticu za odgovor</span><span class="mis">Klikni karticu za odgovor</span>' }));
+    lice.addEventListener('click', () => prikaziOdgovor(sl));
+    dole.append(dugme('Prikaži odgovor (razmak)', 'plava', () => prikaziOdgovor(sl)));
+  } else {
+    lice.append(Object.assign(document.createElement('div'), { className: 'odgovor', textContent: k.odgovor }));
+  }
+  if (sl.stanje === 'okrenuta') {
+    const ocene = Object.assign(document.createElement('div'), { className: 'ocene' });
+    ocene.append(...OCENE.map((o, i) => {
+      const b = dugme(`${i + 1}. ${o.naziv}`, o.boja, () => oceniSlajd(sl, o.ocena));
+      b.append(Object.assign(document.createElement('small'), { textContent: opisRazmaka(k, o.ocena) }));
+      return b;
+    }));
+    dole.append(ocene);
+  }
+  if (sl.stanje === 'ocenjena') dole.append(Object.assign(document.createElement('p'), { className: 'ocenjeno', textContent: sl.opisOcene }));
+  // Uputstvo za prelazak na sledeću, samo na prvoj kartici (na telefonu prevlačenje, na računaru točkić i strelice).
+  if (ucenje.slajdovi[0] === sl && sl.stanje !== 'ocenjena') dole.append(Object.assign(document.createElement('p'), { className: 'uputstvo',
+    innerHTML: '<span class="dodir">Prevuci nagore za sledeću karticu</span><span class="mis">Točkić ili strelice ↑ ↓ za sledeću karticu</span>' }));
 }
 
-function prikaziOdgovor() {
-  if (!ucenje?.trenutna) return;
-  $('ucenjeOdgovor').hidden = false;
-  $('prikaziRed').hidden = true;
-  const ocene = $('ocene');
-  ocene.replaceChildren(...OCENE.map((o, i) => {
-    const b = Object.assign(document.createElement('button'), { type: 'button', className: `btn ${o.boja}` });
-    b.append(`${i + 1}. ${o.naziv}`, Object.assign(document.createElement('small'), { textContent: opisRazmaka(ucenje.trenutna, o.ocena) }));
-    b.addEventListener('click', () => oceniTrenutnu(o.ocena));
-    return b;
-  }));
-  ocene.hidden = false;
+function prikaziOdgovor(sl) {
+  if (sl?.stanje !== 'novo') return;
+  sl.stanje = 'okrenuta';
+  nacrtaj(sl);
 }
 
-function oceniTrenutnu(ocena) {
-  if (!ucenje?.trenutna || $('ocene').hidden) return;
+function oceniSlajd(sl, ocena) {
+  if (sl?.stanje !== 'okrenuta') return;
   const s = nadji(ucenje.spilId);
-  if (s) sacuvajKarticu(s, oceni(ucenje.trenutna, ocena)).catch(e => poruka($('spiloviPoruka'), e.message, 'err'));
+  const naziv = OCENE.find(o => o.ocena === ocena).naziv;
+  sl.opisOcene = `Ocena: ${naziv}. Ponovo za ${opisRazmaka(sl.kartica, ocena)}.`;
+  if (s) sacuvajKarticu(s, oceni(sl.kartica, ocena)).catch(e => poruka($('ucenjePoruka'), e.message, 'err'));
+  sl.stanje = 'ocenjena';
   ucenje.uradjeno++;
-  sledecaKartica();
+  nacrtaj(sl);
+  osveziBuduci();
+  stanjeUcenja();
+  // Dalje na prvu neocenjenu ispod (preskočenu ili sledeću); poslednji slajd nikad nije ocenjen.
+  const i = ucenje.slajdovi.indexOf(sl);
+  idiNa(ucenje.slajdovi.findIndex((x, j) => j > i && x.stanje !== 'ocenjena'));
 }
 
-$('prikaziOdgovor').addEventListener('click', prikaziOdgovor);
-function zavrsiUcenje() { $('ucenje').hidden = true; ucenje = null; prikaziSpilove(); }
+function idiNa(i) {
+  if (!ucenje || i < 0 || i >= ucenje.slajdovi.length) return;
+  const niz = $('ucenjeNiz');
+  niz.scrollTo({ top: i * niz.clientHeight, behavior: glatko() });   // svaki slajd je visok kao niz
+}
+
+// Koji je slajd na ekranu: posle svakog pomeranja niza (prevlačenje, točkić, strelice, „Idi na…“).
+$('ucenjeNiz').addEventListener('scroll', () => {
+  if (!ucenje) return;
+  const niz = $('ucenjeNiz');
+  const i = Math.min(ucenje.slajdovi.length - 1, Math.max(0, Math.round(niz.scrollTop / niz.clientHeight)));
+  if (i !== ucenje.trenutni) { ucenje.trenutni = i; potvrdiTrenutni(); }
+}, { passive: true });
+
+// Točkić miša i dodirna tabla na računaru: jedan pokret (ili jedan zamah po tabli, sa inercijom) je jedna kartica;
+// sledeći pokret važi posle kratke pauze (150 ms bez pomeraka).
+// Pregledač bi sam pomerio niz za samo deo ekrana i vratio ga na istu karticu. Dugačak odgovor na kartici se prvo
+// pomera sam, pa tek na njegovom kraju točkić prelazi na sledeću.
+const tockic = { zbir: 0, zakljucan: false, tajmer: 0 };
+$('ucenjeNiz').addEventListener('wheel', e => {
+  if (!ucenje || e.ctrlKey || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;   // ctrl: uvećanje strane
+  const dole = e.deltaY > 0;
+  const lice = e.target.closest('.kartica');
+  if (lice && (dole ? lice.scrollTop + lice.clientHeight < lice.scrollHeight - 1 : lice.scrollTop > 0)) return;
+  e.preventDefault();
+  clearTimeout(tockic.tajmer);
+  tockic.tajmer = setTimeout(() => { tockic.zakljucan = false; tockic.zbir = 0; }, 150);   // inercija šalje pomerake na ~16 ms
+  if (tockic.zakljucan) return;
+  tockic.zbir += e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
+  if (Math.abs(tockic.zbir) < 40) return;
+  tockic.zakljucan = true;
+  idiNa(ucenje.trenutni + (tockic.zbir > 0 ? 1 : -1));
+}, { passive: false });
+
 $('zavrsiUcenje').addEventListener('click', zavrsiUcenje);
-// Tastatura: razmak prikazuje odgovor, 1–4 ocenjuju.
+// Tastatura: strelice (i PageUp/PageDown) prelaze između kartica, razmak ili Enter prikazuje odgovor, 1–4 ocenjuju,
+// Escape završava učenje.
 document.addEventListener('keydown', e => {
-  if (!ucenje || $('ucenje').hidden || e.target.closest('input, textarea, select')) return;
-  if (e.key === ' ' && !$('prikaziRed').hidden) { e.preventDefault(); prikaziOdgovor(); }
-  else if (/^[1-4]$/.test(e.key) && !$('ocene').hidden) oceniTrenutnu(OCENE[Number(e.key) - 1].ocena);
+  if (!ucenje || $('ucenje').hidden || e.target.closest('input, textarea, select') || e.ctrlKey || e.metaKey || e.altKey) return;
+  const sl = ucenje.slajdovi[ucenje.trenutni];
+  const naDugmetu = e.target.closest('button');
+  if (e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); idiNa(ucenje.trenutni + 1); }
+  else if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); idiNa(ucenje.trenutni - 1); }
+  else if ((e.key === ' ' || (e.key === 'Enter' && !naDugmetu)) && sl?.stanje === 'novo') { e.preventDefault(); prikaziOdgovor(sl); }
+  else if (e.key === ' ' && !naDugmetu) e.preventDefault();   // razmak ne pomera niz za pola ekrana
+  else if (/^[1-4]$/.test(e.key) && sl?.stanje === 'okrenuta') oceniSlajd(sl, OCENE[Number(e.key) - 1].ocena);
+  else if (e.key === 'Escape') zavrsiUcenje();
 });
 
 pokreni();
 // Kartice dospevaju dok je strana otvorena: spisak špilova (broj za ponavljanje, dugme „Uči“) se osvežava svakog minuta.
-setInterval(() => { if (!document.hidden) prikaziSpilove(); }, 60 * 1000);
+setInterval(() => { if (!document.hidden) { prikaziSpilove(); if (ucenje) { osveziBuduci(); stanjeUcenja(); } } }, 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) prikaziSpilove(); });

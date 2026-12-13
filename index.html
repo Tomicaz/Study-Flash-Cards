@@ -30,16 +30,15 @@
 </div></header>
 
 <main class="wrap">
-  <section class="card ucenje" id="ucenje" data-boja="tirkizna" hidden aria-live="polite">
-    <h2 id="ucenjeNaslov">Učenje</h2>
-    <div class="kartica">
-      <div class="oznaka-van" id="ucenjeVan" hidden>Odgovor nije iz gradiva (napisao ga je Claude): proveri ga.</div>
-      <div id="ucenjePitanje"></div>
-      <div class="odgovor" id="ucenjeOdgovor" hidden></div>
-    </div>
-    <div class="red" style="margin-top:12px" id="prikaziRed"><button type="button" class="btn plava" id="prikaziOdgovor" style="flex:1">Prikaži odgovor (razmak)</button></div>
-    <div class="ocene" id="ocene" hidden></div>
-    <div class="akcije"><span class="stanje" id="ucenjeStanje"></span><button type="button" class="btn" id="zavrsiUcenje">Završi učenje</button></div>
+  <!-- Učenje preko celog ekrana, kao Instagram Reels: jedna kartica na ekranu, sledeća prevlačenjem nagore (točkić,
+       strelice). Kartice u nizu pravi js/app.js. -->
+  <section class="ucenje" id="ucenje" data-boja="tirkizna" hidden role="dialog" aria-modal="true" aria-labelledby="ucenjeNaslov">
+    <header class="ucenje-vrh">
+      <div class="ucenje-naslov"><h2 id="ucenjeNaslov">Učenje</h2><span class="stanje" id="ucenjeStanje"></span></div>
+      <button type="button" class="btn" id="zavrsiUcenje">Završi učenje</button>
+    </header>
+    <div id="ucenjePoruka" class="msg err" hidden></div>
+    <div class="niz" id="ucenjeNiz" tabindex="-1" aria-live="polite"></div>
   </section>
 
   <section class="card" id="veza" data-boja="ljubicasta">
