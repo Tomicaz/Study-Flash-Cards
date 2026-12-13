@@ -131,15 +131,28 @@ u „Od vlasnika aplikacije“, dodaju sebi („Dodaj sebi“, kasnije „Dodaj 
 svojim napretkom. Vlasnikovo napravljeno pre ovoga prelazi u `deljeno/` samo, pri prvom otvaranju.
 
 Vlasnik deli aplikaciju na claude.ai (Share): ljude poziva mejlom kao **Viewer** (ili deli link). Gost tada:
-- ne može da menja aplikaciju;
+- ne može da menja aplikaciju ni vlasnikovo gradivo, pitanja, skripte i špilove;
 - pravi skripte i kartice na **svom** Claude nalogu (troši svoje ograničenje korišćenja, ne vlasnikovo);
 - ne sme da upisuje u bazu artifakta, pa se njegovi špilovi, napredak, gradivo i ispitna pitanja čuvaju u
   **njegovom browseru** (IndexedDB, `js/lokalna-baza.js`, isti interfejs kao baza artifakta) i ne zauzimaju vlasnikovu
   bazu. Ostaju samo na tom uređaju i browser može da ih obriše (naročito Safari na iPhone-u), pa aplikacija gostu to
-  jasno kaže i nudi **rezervnu kopiju**.
+  jasno kaže i nudi **rezervnu kopiju**. Kad browser ne da IndexedDB (privatni prozor, zabranjeno čuvanje), gost i dalje
+  vidi i uči vlasnikovo, a svoje drži u memoriji strane (`memorijskaBaza`), uz upozorenje da nestaje kad zatvori stranu.
 
-Pravo upisa se određuje na početku: `user.can("data.write")`; kad platforma ne kaže (gost iz druge organizacije),
-probni upis u `data/users/<id>/proba` (gost dobija `invalid_argument`). Vlasnik i Editori čuvaju u bazi artifakta.
+Ko je pozvan kao **Editor** čuva svoje u svom delu baze artifakta (`data/users/<id>/`), pa ga ima na svakom uređaju, ali
+Editor može i da objavi novu verziju aplikacije. Zato Editor samo za ljude od poverenja; za ostale Viewer.
+
+Pravo upisa se određuje na početku probnim upisom u `data/users/<id>/proba` (ko nema pravo dobija `invalid_argument`),
+ne sa `user.can("data.write")`: to pitanje govori o deljenim dokumentima, koje piše samo vlasnik.
+
+Pravila baze (mogućnost `db`): van `data/users/` piše samo vlasnik (`deljeno/` čita svako ko vidi aplikaciju), a svako
+ko sme da piše (Contributor, Editor) piše samo svoj deo:
+
+```
+{ path: "",                  read: "view", write: "owner" }
+{ path: "deljeno",           read: "view", write: "owner" }
+{ path: "data/users/{self}", write: "interact" }
+```
 
 **Rezervna kopija** (svi korisnici): jedan JSON sa špilovima (i napretkom), gradivom (sa tekstom), ispitnim
 pitanjima, skriptama (sa beleškama, odgovorima i slikama) i predmetima. Vraćanje dodaje samo ono čega nema (po id-u). Gde preuzimanje fajlova nije dozvoljeno, kopija
@@ -201,4 +214,4 @@ koja preživljava ponovno učitavanje strane.
 
 Artifakt objavljuje Claude (claude.ai ili Claude Code sa claude.ai nalogom), alatom za objavljivanje iz fajlova:
 `index.html`, `css/`, `js/`, `lib/*.js` i `fontovi/*.woff2`, `fontovi/*.ttf`, na artifakt `aae325db-7e57-4791-8638-32d72dc1eef1`.
-Mogućnosti artifakta: `sample` (sa slikama), `db`, `user`, `downloads`.
+Mogućnosti artifakta: `sample` (sa slikama), `db` (sa pravilima iz „Deljenje“), `user`, `downloads`.
