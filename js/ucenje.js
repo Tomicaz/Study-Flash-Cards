@@ -55,9 +55,3 @@ export function opisRazmaka(kartica, ocena, sada = Date.now()) {
   const meseci = Math.round(dana / 30);
   return meseci < 12 ? `${meseci} mes.` : `${Math.round(dana / 365 * 10) / 10} god.`;
 }
-
-// Učenje kao niz kartica preko celog ekrana (prevlačenje gore-dole): sledeća kartica u nizu je prva iz reda za učenje
-// koja već ne stoji u nizu neocenjena (preskočena ili trenutna). Ocenjena kartica može ponovo doći (npr. posle „Opet“).
-export function sledecaUNizu(kartice, uNizu, sada = Date.now()) {
-  return redZaUcenje(kartice, sada).find(k => !uNizu.has(k.id)) || null;
-}
