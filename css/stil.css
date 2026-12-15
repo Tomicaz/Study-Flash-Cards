@@ -243,3 +243,17 @@ details.panel { position: relative; }
 .zavesa-kartice { position: absolute; top: 0; pointer-events: none; }
 .zavesa-kartice > .usna { position: relative; }
 .zavesa-kartice::after { content: ""; position: absolute; left: 0; right: 0; top: 7px; bottom: 0; background: var(--bg); }
+
+/* Gradivo: folderi po predmetu */
+.folderi:empty { display: none; }
+.folderi { display: grid; gap: 8px; margin-bottom: 14px; }
+details.folder { border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+details.folder > summary { display: flex; align-items: center; gap: 10px; padding: 11px 12px; color: var(--ink); font-weight: 600; list-style: none; min-height: 44px; }
+details.folder > summary::-webkit-details-marker { display: none; }
+details.folder > summary svg { width: 22px; height: 22px; flex: none; fill: var(--boja-kartice, var(--accent)); }
+details.folder > summary .broj { color: var(--muted); font-weight: 500; }
+details.folder > summary::after { content: ""; margin-left: auto; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-2px) rotate(45deg); transition: transform .2s; }
+details.folder[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+details.folder > .spilovi { margin: 0; padding: 0 10px 10px; }
+.stavka .premesti { flex: 1 1 100%; }
+.stavka .premesti input { flex: 1 1 200px; }

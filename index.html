@@ -54,8 +54,11 @@
     <summary><span class="step">1</span>Gradivo <span class="broj" id="brojGradiva"></span></summary>
     <div class="sadrzaj">
     <p class="opis">Knjige i skripte u PDF-u. Iz njih se pravi skripta za ispit.</p>
-    <ul class="spilovi" id="gradivoLista"></ul>
+    <div id="gradivoLista" class="folderi"></div>
     <div class="red">
+      <label class="f">Predmet
+        <input type="text" id="gradivoPredmet" list="predmetiLista" autocomplete="off" placeholder="npr. Biologija">
+      </label>
       <label class="filebtn plava">Učitaj PDF<input type="file" id="pdf" accept="application/pdf,.pdf"></label>
     </div>
     <progress id="citanjeNapredak" hidden></progress>
