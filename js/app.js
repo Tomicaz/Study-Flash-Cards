@@ -3,7 +3,7 @@
 // artifakta („db“), a fajlove daje kroz „downloads“. Otvorena bilo gde drugde (npr. GitHub Pages) samo upućuje na Claude.
 import { ocistiDokument, sastaviTekst, proveraOcr, podeliNaDelove, procenaTokena } from './tekst.js';
 import { MODELI, model, karticeIzSkripte, izvuciPitanja, izvodZaDeo, napisiOdgovor, GreskaClaude } from './claude.js';
-import { procitajFajlove, docxPasusi } from './fajlovi.js';
+import { procitajFajlove, docxPasusi, docPasusi } from './fajlovi.js';
 import { pdfPitanja, pdfSkripta } from './pdf-izvoz.js';
 import { porukaZaCet, procitajDopunu } from './most.js';
 import { novaKartica, oceni, redZaUcenje, opisRazmaka, OCENE } from './ucenje.js';
@@ -139,9 +139,9 @@ $('pdf').addEventListener('change', async e => {
     napredak.removeAttribute('value');
     try {
       const ime = fajl.name.toLowerCase();
-      const { tekst, opis } = /\.docx$/.test(ime) ? await procitajWord(fajl)
+      const { tekst, opis } = /\.docx?$/.test(ime) ? await procitajWord(fajl)
         : /\.pdf$/.test(ime) || fajl.type === 'application/pdf' ? await procitajPdf(fajl, napredak, redom)
-        : (() => { throw new Error(/\.doc$/.test(ime) ? 'stari Word format (.doc); sačuvaj ga kao .docx ili PDF' : 'podržani su PDF i Word (.docx)'); })();
+        : (() => { throw new Error('podržani su PDF i Word (.docx i .doc)'); })();
       opis.predmet = predmet;
       poruka($('pdfPoruka'), `Čuvam „${opis.ime}“ u gradivu${redom}…`);
       const id = otisak(tekst);
@@ -197,10 +197,12 @@ async function procitajPdf(fajl, napredak, redom) {
   } };
 }
 
+// Word: .docx (ZIP + XML) ili stari .doc (Word 97–2003).
 async function procitajWord(fajl) {
-  const { tekst, izbaceno } = sastaviTekst(await docxPasusi(await fajl.arrayBuffer()));
+  const podaci = await fajl.arrayBuffer();
+  const { tekst, izbaceno } = sastaviTekst(/\.doc$/i.test(fajl.name) ? docPasusi(podaci) : await docxPasusi(podaci));
   if (!tekst.trim()) throw new Error('u Word fajlu nema teksta');
-  return { tekst, opis: { ime: fajl.name.replace(/\.docx$/i, ''), vrsta: 'word', brojStrana: null, usteda: 0, upozorenje: '', izbaceno } };
+  return { tekst, opis: { ime: fajl.name.replace(/\.docx?$/i, ''), vrsta: 'word', brojStrana: null, usteda: 0, upozorenje: '', izbaceno } };
 }
 
 // Predmet knjige: upisan uz knjigu; za staro gradivo bez njega, iz skripte (ili starog špila) napravljene iz nje.

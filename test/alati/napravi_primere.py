@@ -95,6 +95,9 @@ t.cell(1, 0).text, t.cell(1, 1).text = 'Рибозом', 'синтеза про�
 d.add_heading('Литература', 1)
 d.add_paragraph('Петровић, П. (2020). Биологија. Београд.')
 d.save(PRIMERI / 'gradivo.docx')
+# gradivo.doc: isto, u starom Word formatu (Word 97–2003), preko LibreOffice-a.
+import subprocess
+subprocess.run(['soffice', '--headless', '--convert-to', 'doc', '--outdir', str(PRIMERI), str(PRIMERI / 'gradivo.docx')], check=True)
 slika = Image.new('RGB', (900, 300), 'white')
 crtez = ImageDraw.Draw(slika)
 font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 28)

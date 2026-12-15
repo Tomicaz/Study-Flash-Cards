@@ -232,7 +232,7 @@ test('ispitna pitanja iz .txt: Claude izdvaja, korisnik proverava i čuva; ostaj
   await kontekst.close();
 });
 
-test('ispitna pitanja iz .docx, sa slika (po dve odjednom) i iz skeniranog PDF-a; .doc se odbija', async () => {
+test('ispitna pitanja iz .docx, sa slika (po dve odjednom) i iz skeniranog PDF-a; neispravan .doc se odbija sa porukom', async () => {
   const { strana, greske, pitanja, opcije, kontekst } = await novaStrana(claudeZaPitanja);
   await strana.setInputFiles('#pitanjaFajl', join(KOREN, 'test/primeri/pitanja.docx'));
   await strana.waitForSelector('#skupIzmena:not([hidden])');
@@ -253,7 +253,7 @@ test('ispitna pitanja iz .docx, sa slika (po dve odjednom) i iz skeniranog PDF-a
 
   await strana.setInputFiles('#pitanjaFajl', { name: 'stari.doc', mimeType: 'application/msword', buffer: Buffer.from('x') });
   await strana.waitForSelector('#pitanjaPoruka.err');
-  assert.match(await strana.textContent('#pitanjaPoruka'), /stari Word format \(\.doc\)\. Sačuvaj ga kao \.docx ili PDF\./);
+  assert.match(await strana.textContent('#pitanjaPoruka'), /„stari\.doc“: fajl nije ispravan \.doc\./);
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
@@ -1243,11 +1243,11 @@ test('gradivo: više fajlova odjednom, PDF i Word (naslovi, nabrajanja, tabela; 
   await strana.evaluate(() => { document.querySelector('#pdfPoruka').className = 'msg'; });
   const fajl = (ime, tip) => ({ name: ime, mimeType: tip, buffer: readFileSync(join(KOREN, 'test/primeri', ime)) });
   await strana.setInputFiles('#pdf', [fajl('skripta.pdf', 'application/pdf'), fajl('gradivo.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
-    { name: 'stari.doc', mimeType: 'application/msword', buffer: Buffer.from('x') }]);
+    { name: 'beleske.odt', mimeType: 'application/vnd.oasis.opendocument.text', buffer: Buffer.from('x') }]);
   await strana.waitForSelector('#pdfPoruka.warn');
   assert.equal(await strana.textContent('#pdfPoruka'), 'Sačuvano u gradivu (Biologija): „skripta“ (7 str.), „gradivo“ (Word). '
     + 'Iz „skripta“ izbačeno kao deo bez gradiva: „Literatura“. Iz „gradivo“ izbačeno kao deo bez gradiva: „Литература“. '
-    + 'Nije učitano: „stari.doc“: stari Word format (.doc); sačuvaj ga kao .docx ili PDF.');
+    + 'Nije učitano: „beleske.odt“: podržani su PDF i Word (.docx i .doc).');
   assert.deepEqual(await strana.locator('#gradivoLista summary').allTextContents(), ['Biologija(2)']);
   assert.match(await strana.textContent('#gradivoLista'), /gradivoWord, sačuvano/);
   const tekst = await strana.evaluate(async () => {
@@ -1255,8 +1255,28 @@ test('gradivo: više fajlova odjednom, PDF i Word (naslovi, nabrajanja, tabela; 
     const [put] = Object.keys(b).filter(p => /gradivo\/knjige\/[^/]+$/.test(p) && b[p].ime === 'gradivo');
     return b[put + '/tekst/0'].tekst;
   });
-  assert.equal(tekst, '## Биологија ћелије\n## Ћелија\nЋелија је основна јединица грађе и функције живих бића.\n- Једро\n- Митохондрије\n'
-    + '## Органеле\nОрганела | Улога\nРибозом | синтеза протеина');
+  assert.equal(tekst, GRADIVO_IZ_WORDA);
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+const GRADIVO_IZ_WORDA = '## Биологија ћелије\n## Ћелија\nЋелија је основна јединица грађе и функције живих бића.\n- Једро\n- Митохондрије\n'
+  + '## Органеле\nОрганела | Улога\nРибозом | синтеза протеина';
+
+test('gradivo: stari Word (.doc) daje isti sređen tekst kao .docx; .doc radi i za ispitna pitanja', async () => {
+  const { strana, greske, kontekst } = await novaStrana(claudeZaPitanja);
+  await strana.evaluate(() => { document.querySelector('#pdfPoruka').className = 'msg'; });
+  await strana.setInputFiles('#pdf', join(KOREN, 'test/primeri/gradivo.doc'));
+  await strana.waitForSelector('#pdfPoruka.ok');
+  assert.equal(await strana.textContent('#pdfPoruka'), 'Sačuvano u gradivu: „gradivo“ (Word). Iz „gradivo“ izbačeno kao deo bez gradiva: „Литература“.');
+  const tekst = await strana.evaluate(() => {
+    const b = JSON.parse(localStorage.getItem('__baza'));
+    const [put] = Object.keys(b).filter(p => /gradivo\/knjige\/[^/]+$/.test(p));
+    return b[put + '/tekst/0'].tekst;
+  });
+  assert.equal(tekst, GRADIVO_IZ_WORDA);
+  await strana.setInputFiles('#pitanjaFajl', join(KOREN, 'test/primeri/gradivo.doc'));
+  await strana.waitForSelector('#skupIzmena:not([hidden])');
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
