@@ -1,5 +1,6 @@
 // Ceo sajt u pravom browseru (Chromium preko Playwright-a), sa lažnim Claude okruženjem (window.claude: sample, db, user,
 // downloads), kakvo artifakt dobija na claude.ai. Ništa se ne šalje Claude-u.
+import { readFileSync } from 'node:fs';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -598,7 +599,7 @@ test('gradivo: PDF se sređuje i čuva (bez Claude-a), tekst se preuzima, brisan
   assert.match(await strana.textContent('#pdfPoruka'), /nema tekstualni sloj/);
   assert.equal(await strana.locator('#gradivoLista li.stavka').count(), 0);
   await spremiPdf(strana);
-  assert.equal(await strana.textContent('#pdfPoruka'), '„skripta“ je sačuvano u gradivu (7 str.). Izbačeno kao deo bez gradiva: „Literatura“.');
+  assert.equal(await strana.textContent('#pdfPoruka'), 'Sačuvano u gradivu: „skripta“ (7 str.). Iz „skripta“ izbačeno kao deo bez gradiva: „Literatura“.');
   await spremiPdf(strana);   // isti PDF drugi put: i dalje jedna stavka
   assert.equal(await strana.locator('#gradivoLista li.stavka').count(), 1);
   assert.ok(Object.keys(await baza(strana)).filter(p => /\/gradivo\/knjige\/[^/]+\/tekst\//.test(p)).length > 3);   // tekst u više dokumenata
@@ -1232,6 +1233,30 @@ test('gradivo u folderima po predmetu: predmet pri učitavanju, premeštanje, fo
   await strana.waitForSelector('#veza', { state: 'hidden' });
   assert.deepEqual(await folderi(), ['Hemija(2)']);
   assert.ok(Object.entries(await baza(strana)).some(([p, d]) => p.startsWith('deljeno/gradivo/knjige/') && !p.includes('/tekst/') && d.ime === 'skripta' && d.predmet === 'Hemija'));
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('gradivo: više fajlova odjednom, PDF i Word (naslovi, nabrajanja, tabela; literatura izbačena); loš fajl ne zaustavlja ostale', async () => {
+  const { strana, greske, kontekst } = await novaStrana(uspeh(1));
+  await strana.fill('#gradivoPredmet', 'Biologija');
+  await strana.evaluate(() => { document.querySelector('#pdfPoruka').className = 'msg'; });
+  const fajl = (ime, tip) => ({ name: ime, mimeType: tip, buffer: readFileSync(join(KOREN, 'test/primeri', ime)) });
+  await strana.setInputFiles('#pdf', [fajl('skripta.pdf', 'application/pdf'), fajl('gradivo.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+    { name: 'stari.doc', mimeType: 'application/msword', buffer: Buffer.from('x') }]);
+  await strana.waitForSelector('#pdfPoruka.warn');
+  assert.equal(await strana.textContent('#pdfPoruka'), 'Sačuvano u gradivu (Biologija): „skripta“ (7 str.), „gradivo“ (Word). '
+    + 'Iz „skripta“ izbačeno kao deo bez gradiva: „Literatura“. Iz „gradivo“ izbačeno kao deo bez gradiva: „Литература“. '
+    + 'Nije učitano: „stari.doc“: stari Word format (.doc); sačuvaj ga kao .docx ili PDF.');
+  assert.deepEqual(await strana.locator('#gradivoLista summary').allTextContents(), ['Biologija(2)']);
+  assert.match(await strana.textContent('#gradivoLista'), /gradivoWord, sačuvano/);
+  const tekst = await strana.evaluate(async () => {
+    const b = JSON.parse(localStorage.getItem('__baza'));
+    const [put] = Object.keys(b).filter(p => /gradivo\/knjige\/[^/]+$/.test(p) && b[p].ime === 'gradivo');
+    return b[put + '/tekst/0'].tekst;
+  });
+  assert.equal(tekst, '## Биологија ћелије\n## Ћелија\nЋелија је основна јединица грађе и функције живих бића.\n- Једро\n- Митохондрије\n'
+    + '## Органеле\nОрганела | Улога\nРибозом | синтеза протеина');
   assert.deepEqual(greske, []);
   await kontekst.close();
 });

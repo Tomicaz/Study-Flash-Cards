@@ -80,6 +80,21 @@ d.add_heading('Ispitna pitanja iz biologije', 1)
 for i, p in enumerate(PITANJA, 1):
     d.add_paragraph(f'{i}. {p}')
 d.save(PRIMERI / 'pitanja.docx')
+
+# gradivo.docx: gradivo u Word-u: naslov, podnaslovi, nabrajanje, tabela, ćirilica, i „Literatura“ koja se izbacuje.
+d = docx.Document()
+d.add_heading('Биологија ћелије', 0)
+d.add_heading('Ћелија', 1)
+d.add_paragraph('Ћелија је основна јединица грађе и функције живих бића.')
+d.add_paragraph('Једро', style='List Bullet')
+d.add_paragraph('Митохондрије', style='List Bullet')
+d.add_heading('Органеле', 2)
+t = d.add_table(rows=2, cols=2)
+t.cell(0, 0).text, t.cell(0, 1).text = 'Органела', 'Улога'
+t.cell(1, 0).text, t.cell(1, 1).text = 'Рибозом', 'синтеза протеина'
+d.add_heading('Литература', 1)
+d.add_paragraph('Петровић, П. (2020). Биологија. Београд.')
+d.save(PRIMERI / 'gradivo.docx')
 slika = Image.new('RGB', (900, 300), 'white')
 crtez = ImageDraw.Draw(slika)
 font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 28)

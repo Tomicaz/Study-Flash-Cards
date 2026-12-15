@@ -173,7 +173,13 @@ export function ocistiDokument(stranePdf) {
   for (let i = konacni.length - 1; i >= 0; i--) {
     if (konacni[i].naslov && (i === konacni.length - 1 || konacni[i + 1].naslov)) konacni.splice(i, 1);
   }
-  // Delovi knjige bez gradiva (literatura, indeks, registar…): izbacuju se naslov i sve do sledećeg naslova.
+  return { ...sastaviTekst(konacni), prazneStrane, brojStrana, uklonjeno };
+}
+
+// Pasusi [{ tekst, naslov }] → { tekst, izbaceno }: delovi knjige bez gradiva (literatura, indeks, registar…) se
+// izbacuju, od naslova do sledećeg naslova; naslovi dobijaju „## “, jedan pasus po redu. Isto za PDF i Word.
+export function sastaviTekst(pasusi) {
+  const konacni = pasusi;
   const izbaceno = [];
   const bezGradiva = [];
   for (let i = 0; i < konacni.length; i++) {
@@ -186,7 +192,7 @@ export function ocistiDokument(stranePdf) {
     } else bezGradiva.push(p);
   }
   const tekst = bezGradiva.map(p => (p.naslov ? '## ' : '') + p.tekst.replace(/\s+/g, ' ').trim()).filter(t => t && t !== '##').join('\n');
-  return { tekst, prazneStrane, brojStrana, uklonjeno, izbaceno };
+  return { tekst, izbaceno };
 }
 
 // Da li je PDF upotrebljiv: odbija se ako nema teksta ili je više od polovine strana prazno (sken bez OCR-a).

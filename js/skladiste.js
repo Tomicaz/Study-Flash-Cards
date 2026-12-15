@@ -9,7 +9,7 @@
 //           stari špilovi imaju izvor.pdf (iz PDF-a) i izvor.pitanja (iz ispitnih pitanja), ili null (uvoz CSV-a).
 // Kartice:  data/users/<id>/<spilId>/kartice/<n>     { kartice: { <idKartice>: { r, pitanje, odgovor, ef, … } } }
 // Predmeti: data/users/<id>/podesavanja              { predmeti: [naziv…] } (svi ikad uneti, i kad špila više nema)
-// Gradivo:  data/users/<id>/gradivo/knjige/<otisak PDF-a>          { ime, predmet, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }
+// Gradivo:  data/users/<id>/gradivo/knjige/<otisak teksta>          { ime, vrsta: pdf|word, predmet, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }
 //           data/users/<id>/gradivo/knjige/<otisak PDF-a>/tekst/<n> { tekst }  (sređen tekst PDF-a, po 100.000 znakova)
 // Ispitna:  data/users/<id>/ispitna/skupovi/<id>     { naziv, predmet, dodato, pitanja: [tekst…] }
 // Skripte:  data/users/<id>/skripte/spisak/<id>      opis skripte za ispit (vidi novaSkripta)
@@ -459,9 +459,9 @@ export async function sacuvajGradivo(id, tekst, opis) {
   const deljeno = deliSe();
   if (!deljeno && gradivo.some(g => g.id === id && g.deljeno)) return;
   const delova = Math.max(1, Math.ceil(tekst.length / ZNAKOVA_PO_DOKUMENTU));
-  const { ime, brojStrana, usteda, upozorenje, izbaceno } = opis;
+  const { ime, vrsta = 'pdf', brojStrana = null, usteda = 0, upozorenje = '', izbaceno = [] } = opis;
   const predmet = opis.predmet || gradivo.find(g => g.id === id)?.predmet || '';
-  const zapis = { ime, predmet, brojStrana, usteda, upozorenje, izbaceno, sacuvano: Date.now(), delova };
+  const zapis = { ime, vrsta, predmet, brojStrana, usteda, upozorenje, izbaceno, sacuvano: Date.now(), delova };
   await zapamtiPredmet(predmet);
   await Promise.all(Array.from({ length: delova }, (_, n) => {
     const ref = tekstRef(id, n, deljeno);
@@ -484,7 +484,7 @@ export async function procitajGradivo(id) {
   if (!g) throw new GreskaSkladista('Ovo gradivo više ne postoji.');
   try {
     const delovi = await Promise.all(Array.from({ length: g.delova }, (_, n) => tekstRef(id, n, g.deljeno).get()));
-    if (delovi.some(d => !d.exists)) throw new GreskaSkladista('Tekst ovog gradiva nije ceo. Učitaj PDF ponovo.');
+    if (delovi.some(d => !d.exists)) throw new GreskaSkladista('Tekst ovog gradiva nije ceo. Učitaj fajl ponovo.');
     return delovi.map(d => d.data().tekst).join('');
   } catch (e) { throw e instanceof GreskaSkladista ? e : greska(e); }
 }

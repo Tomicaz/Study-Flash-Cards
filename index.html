@@ -53,13 +53,13 @@
   <details class="panel" id="panelGradivo" data-boja="plava">
     <summary><span class="step">1</span>Gradivo <span class="broj" id="brojGradiva"></span></summary>
     <div class="sadrzaj">
-    <p class="opis">Knjige i skripte u PDF-u. Iz njih se pravi skripta za ispit.</p>
+    <p class="opis">Knjige i skripte u PDF-u ili Word-u (.docx), i više odjednom. Iz njih se pravi skripta za ispit.</p>
     <div id="gradivoLista" class="folderi"></div>
     <div class="red">
       <label class="f">Predmet
         <input type="text" id="gradivoPredmet" list="predmetiLista" autocomplete="off" placeholder="npr. Biologija">
       </label>
-      <label class="filebtn plava">Učitaj PDF<input type="file" id="pdf" accept="application/pdf,.pdf"></label>
+      <label class="filebtn plava">Učitaj fajlove<input type="file" id="pdf" multiple accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></label>
     </div>
     <progress id="citanjeNapredak" hidden></progress>
     <div id="pdfPoruka" class="msg" hidden></div>
