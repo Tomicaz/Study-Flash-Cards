@@ -9,7 +9,7 @@
 //           stari špilovi imaju izvor.pdf (iz PDF-a) i izvor.pitanja (iz ispitnih pitanja), ili null (uvoz CSV-a).
 // Kartice:  data/users/<id>/<spilId>/kartice/<n>     { kartice: { <idKartice>: { r, pitanje, odgovor, ef, … } } }
 // Predmeti: data/users/<id>/podesavanja              { predmeti: [naziv…] } (svi ikad uneti, i kad špila više nema)
-// Gradivo:  data/users/<id>/gradivo/knjige/<otisak PDF-a>          { ime, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }
+// Gradivo:  data/users/<id>/gradivo/knjige/<otisak PDF-a>          { ime, predmet, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }
 //           data/users/<id>/gradivo/knjige/<otisak PDF-a>/tekst/<n> { tekst }  (sređen tekst PDF-a, po 100.000 znakova)
 // Ispitna:  data/users/<id>/ispitna/skupovi/<id>     { naziv, predmet, dodato, pitanja: [tekst…] }
 // Skripte:  data/users/<id>/skripte/spisak/<id>      opis skripte za ispit (vidi novaSkripta)
@@ -36,7 +36,7 @@ const PO_DOKUMENTU = 200;
 let db = null, korisnik = null;
 let spilovi = [];   // [{ id, naziv, predmet, napravljen, izvor, kartice: [{ id, deo, r, pitanje, odgovor, ef, razmak, ponavljanja, sledeci }] }]
 let zapamceniPredmeti = [];
-let gradivo = [];   // [{ id, ime, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }], bez teksta
+let gradivo = [];   // [{ id, ime, predmet, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }], bez teksta
 let skupovi = [];   // ispitna pitanja: [{ id, naziv, predmet, dodato, pitanja }]
 let skripte = [];   // skripte za ispit: opisi, bez odgovora i slika
 // Gradivo, skupovi i skripte nose i { deljeno: u deljenom delu baze, moje: korisnik sme da ih menja i briše }.
@@ -244,8 +244,9 @@ export async function dodajSebi(deljeni) {
 export const sviSpilovi = () => spilovi;
 export const nadji = id => spilovi.find(s => s.id === id);
 
-// Svi predmeti za predlog: zapamćeni i oni iz špilova, abecedno.
-export const predmeti = () => [...new Set([...zapamceniPredmeti, ...spilovi.map(s => s.predmet)].filter(Boolean))]
+// Svi predmeti za predlog: zapamćeni i oni iz špilova, gradiva, ispitnih pitanja i skripti (i vlasnikovih), abecedno.
+export const predmeti = () => [...new Set([...zapamceniPredmeti, ...[...spilovi, ...gradivo, ...skupovi, ...skripte].map(x => x.predmet)]
+  .filter(Boolean))]
   .sort((a, b) => a.localeCompare(b, 'sr'));
 
 function zapamtiPredmet(predmet) {
@@ -453,18 +454,29 @@ export const svoGradivo = () => gradivo;
 
 // Čuva sređen tekst PDF-a (isti PDF, isti otisak: zameni se); vlasnikov ide u deljeni deo. Ako vlasnik već deli isto
 // gradivo, drugi korisnik ga ne čuva ponovo. Tekst se upisuje pre opisa, pa se u spisku pojavljuje samo celo gradivo.
+// Predmet (folder u spisku): iz opisa, a kad ga nema, ostaje predmet već sačuvanog istog PDF-a.
 export async function sacuvajGradivo(id, tekst, opis) {
   const deljeno = deliSe();
   if (!deljeno && gradivo.some(g => g.id === id && g.deljeno)) return;
   const delova = Math.max(1, Math.ceil(tekst.length / ZNAKOVA_PO_DOKUMENTU));
   const { ime, brojStrana, usteda, upozorenje, izbaceno } = opis;
-  const zapis = { ime, brojStrana, usteda, upozorenje, izbaceno, sacuvano: Date.now(), delova };
+  const predmet = opis.predmet || gradivo.find(g => g.id === id)?.predmet || '';
+  const zapis = { ime, predmet, brojStrana, usteda, upozorenje, izbaceno, sacuvano: Date.now(), delova };
+  await zapamtiPredmet(predmet);
   await Promise.all(Array.from({ length: delova }, (_, n) => {
     const ref = tekstRef(id, n, deljeno);
     return upisi(ref, () => ref.set({ tekst: tekst.slice(n * ZNAKOVA_PO_DOKUMENTU, (n + 1) * ZNAKOVA_PO_DOKUMENTU) }));
   }));
   await upisi(knjigaRef(id, deljeno), () => knjigaRef(id, deljeno).set(zapis));
   gradivo = [{ ...zapis, id, deljeno, moje: true }, ...gradivo.filter(g => g.id !== id)];
+}
+
+// Premešta knjigu u folder drugog predmeta (samo svoje gradivo).
+export async function izmeniPredmetGradiva(id, predmet) {
+  const g = gradivo.find(x => x.id === id);
+  if (!g?.moje || g.predmet === predmet) return;
+  g.predmet = predmet;
+  await Promise.all([upisi(knjigaRef(g.id, g.deljeno), () => knjigaRef(g.id, g.deljeno).update({ predmet })), zapamtiPredmet(predmet)]);
 }
 
 export async function procitajGradivo(id) {

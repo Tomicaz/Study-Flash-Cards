@@ -41,6 +41,9 @@ Strana ima četiri kartice na rasklapanje, kao u Fakturama. Otvorena je jedna (n
    Delovi bez gradiva (literatura, indeks, registar, sadržaj, spisak slika, o autoru…) se izbacuju i prijavljuju. PDF
    bez tekstualnog sloja (sken bez OCR-a) se odbija, uz spisak praznih strana. Sređen tekst se čuva u gradivu, pa se
    posle bira sa spiska, bez PDF-a („Tekst“ ga preuzima). Namerno nije na GitHub-u: ovaj repozitorijum je javan.
+   Gradivo je u **folderima po predmetu**: predmet se upiše pre učitavanja PDF-a, a „Predmet“ kod knjige je premešta.
+   Staro gradivo bez upisanog predmeta ide u folder predmeta skripte napravljene iz njega, inače u „Bez predmeta“.
+   Otvoren je folder u koji je upravo učitan PDF i oni koje je korisnik otvorio; kad je folder jedan, otvoren je.
 2. **Ispitna pitanja.** Skup pitanja se upisuje ili dodaje iz PDF-a, Word-a (.docx), teksta (.txt) ili slika
    (fotografija, sken; skeniran PDF se pretvara u slike). Claude izdvaja pitanja (sa slika ih i čita), korisnik ih
    proverava i ispravlja (jedno po redu) i čuva, sa nazivom i predmetom.
@@ -172,7 +175,7 @@ data/users/<id>/<spilId>                  { naziv, predmet, napravljen, izvor | 
                                           izvor (špil iz skripte): { skripta: { id, naziv }, grupe: [{ pitanja: [br…] }],
                                                                      delova, gotovo, preskoceno: [br…] }
 data/users/<id>/podesavanja               { predmeti: [naziv…] }
-data/users/<id>/gradivo/knjige/<pdf>      { ime, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }
+data/users/<id>/gradivo/knjige/<pdf>      { ime, predmet, sacuvano, brojStrana, usteda, upozorenje, izbaceno, delova }
 data/users/<id>/gradivo/knjige/<pdf>/tekst/<n>   { tekst }   (sređen tekst, po 100.000 znakova)
 data/users/<id>/ispitna/skupovi/<id>      { naziv, predmet, dodato, pitanja: [tekst…] }
 data/users/<id>/skripte/spisak/<id>       { naziv, predmet, skup, pitanja, gradivo: [{ id, ime }], otisak, delova, gotovo,

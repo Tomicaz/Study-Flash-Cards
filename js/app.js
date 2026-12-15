@@ -7,7 +7,7 @@ import { procitajFajlove } from './fajlovi.js';
 import { pdfPitanja, pdfSkripta } from './pdf-izvoz.js';
 import { porukaZaCet, procitajDopunu } from './most.js';
 import { novaKartica, oceni, redZaUcenje, opisRazmaka, OCENE } from './ucenje.js';
-import { povezi, ucitaj, sviSpilovi, nadji, predmeti, napraviSpil, izmeniPredmet, izmeniIzvor, rezervnaKopija, vratiKopiju, jeVlasnik, deljeniSpiskovi, noveZaMene, dodajSebi, sviSkupovi, nadjiSkup, sacuvajSkup, obrisiSkup, svoGradivo, sacuvajGradivo, procitajGradivo, obrisiGradivo, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv,
+import { povezi, ucitaj, sviSpilovi, nadji, predmeti, napraviSpil, izmeniPredmet, izmeniIzvor, rezervnaKopija, vratiKopiju, jeVlasnik, deljeniSpiskovi, noveZaMene, dodajSebi, sviSkupovi, nadjiSkup, sacuvajSkup, obrisiSkup, svoGradivo, sacuvajGradivo, procitajGradivo, obrisiGradivo, izmeniPredmetGradiva, dodajKartice, sacuvajKarticu, zameniKartice, obrisiSpil, uCsv, izCsv,
   GreskaSkladista, sveSkripte, nadjiSkriptu, novaSkripta, izmeniSkriptu, sacuvajIzvod, procitajIzvode, sacuvajOdgovor, procitajOdgovore,
   sacuvajSliku, obrisiSliku, procitajSlike, obrisiSkriptu, sacuvajDopunu } from './skladiste.js';
 
@@ -152,6 +152,7 @@ $('pdf').addEventListener('change', async e => {
     if (!ocr.ok) { poruka($('pdfPoruka'), ocr.razlog, 'err'); return; }
     const opis = {
       ime: fajl.name.replace(/\.pdf$/i, ''),
+      predmet: $('gradivoPredmet').value.trim(),
       brojStrana: rez.brojStrana,
       usteda: Math.max(0, Math.round((1 - rez.tekst.length / Math.max(1, sirovo)) * 100)),
       upozorenje: rez.prazneStrane.length
@@ -160,8 +161,10 @@ $('pdf').addEventListener('change', async e => {
       izbaceno: rez.izbaceno,
     };
     poruka($('pdfPoruka'), 'Čuvam u gradivu…');
-    await sacuvajGradivo(otisak(rez.tekst), rez.tekst, opis);
-    prikaziGradivo();
+    const id = otisak(rez.tekst);
+    await sacuvajGradivo(id, rez.tekst, opis);
+    otvoreniFolderi.add(predmetGradiva(svoGradivo().find(g => g.id === id) || opis));
+    prikaziSpilove();   // i spisak predmeta
     const izbaceno = opis.izbaceno.length
       ? ` Izbačeno kao deo bez gradiva: ${opis.izbaceno.map(d => `„${d.naslov}“`).join(', ')}.` : '';
     poruka($('pdfPoruka'), `„${opis.ime}“ je sačuvano u gradivu (${broj(opis.brojStrana)} str.).${izbaceno}${opis.upozorenje ? ' ' + opis.upozorenje : ''}`,
@@ -175,33 +178,79 @@ $('pdf').addEventListener('change', async e => {
   }
 });
 
-// Predmet knjige: iz skripte (ili starog špila) koja je iz nje napravljena.
-const predmetGradiva = g => sveSkripte().find(sk => sk.predmet && sk.gradivo.some(k => k.id === g.id))?.predmet
+// Predmet knjige: upisan uz knjigu; za staro gradivo bez njega, iz skripte (ili starog špila) napravljene iz nje.
+const predmetGradiva = g => g.predmet || sveSkripte().find(sk => sk.predmet && sk.gradivo?.some(k => k.id === g.id))?.predmet
   || sviSpilovi().find(s => s.izvor?.pdf === g.id && s.predmet)?.predmet || '';
 
+// Gradivo po predmetima (abecedno, „Bez predmeta“ na kraju); u grupi najnovije prvo.
+function poPredmetima(lista) {
+  const grupe = new Map();
+  for (const g of lista) { const p = predmetGradiva(g); grupe.set(p, [...(grupe.get(p) || []), g]); }
+  return [...grupe.keys()].sort((a, b) => !a - !b || a.localeCompare(b, 'sr')).map(p => [p, grupe.get(p)]);
+}
+
+// Folderi gradiva: jedan po predmetu. Otvoren ostaje onaj koji je korisnik otvorio (ili u koji je upravo učitao PDF);
+// kad je folder jedan, otvoren je.
+const otvoreniFolderi = new Set();
+const IKONA_FOLDERA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>';
 function prikaziGradivo() {
   formaSkripte();
   const lista = svoGradivo();
   brojU('brojGradiva', lista.length);
-  $('gradivoLista').replaceChildren(...lista.map(g => {
-    const predmet = predmetGradiva(g);
-    const datum = new Date(g.sacuvano).toLocaleDateString('sr-RS');
-    const { li, dugme, dodaj } = stavka(g.ime,
-      `${predmet ? predmet + ', ' : ''}${broj(g.brojStrana)} str., sačuvano ${datum}${g.moje ? '' : ', od vlasnika aplikacije'}`);
-    // Sređen tekst, da se proveri šta Claude dobija.
-    if (downloads) dugme('Tekst', '', async b => {
-      b.disabled = true;
-      try { await preuzmi(`${g.ime}.txt`, await procitajGradivo(g.id), 'text/plain;charset=utf-8', $('pdfPoruka')); }
-      catch (e) { poruka($('pdfPoruka'), e.message, 'err'); }
-      b.disabled = false;
-    });
-    // Vlasnikovo gradivo briše samo vlasnik. Skripte iz ove knjige ostaju.
-    if (g.moje) dodaj(dugmeObrisi(() => {
-      obrisiGradivo(g.id).catch(e => poruka($('pdfPoruka'), e.message, 'err'));
-      prikaziGradivo();
-    }));
-    return li;
+  const grupe = poPredmetima(lista);
+  $('gradivoLista').replaceChildren(...grupe.map(([predmet, knjige]) => {
+    const folder = document.createElement('details');
+    folder.className = 'folder';
+    folder.open = grupe.length === 1 || otvoreniFolderi.has(predmet);
+    folder.innerHTML = `<summary>${IKONA_FOLDERA}<span class="ime-foldera"></span><span class="broj"></span></summary><ul class="spilovi"></ul>`;
+    folder.querySelector('.ime-foldera').textContent = predmet || 'Bez predmeta';
+    folder.querySelector('.broj').textContent = `(${broj(knjige.length)})`;
+    // pamti se samo korisnikov klik (i Enter/razmak na naslovu), ne otvaranje iz koda; klik prethodi promeni
+    folder.querySelector('summary').addEventListener('click', () => { if (folder.open) otvoreniFolderi.delete(predmet); else otvoreniFolderi.add(predmet); });
+    folder.querySelector('ul').append(...knjige.map(redGradiva));
+    return folder;
   }));
+}
+
+function redGradiva(g) {
+  const datum = new Date(g.sacuvano).toLocaleDateString('sr-RS');
+  const { li, dugme, dodaj } = stavka(g.ime,
+    `${broj(g.brojStrana)} str., sačuvano ${datum}${g.moje ? '' : ', od vlasnika aplikacije'}`);
+  // Sređen tekst, da se proveri šta Claude dobija.
+  if (downloads) dugme('Tekst', '', async b => {
+    b.disabled = true;
+    try { await preuzmi(`${g.ime}.txt`, await procitajGradivo(g.id), 'text/plain;charset=utf-8', $('pdfPoruka')); }
+    catch (e) { poruka($('pdfPoruka'), e.message, 'err'); }
+    b.disabled = false;
+  });
+  // Premeštanje u drugi folder: polje za predmet u istom redu.
+  if (g.moje) dugme('Predmet', '', () => {
+    const forma = document.createElement('div');
+    forma.className = 'red premesti';
+    forma.innerHTML = '<input type="text" list="predmetiLista" autocomplete="off" placeholder="Predmet" aria-label="Predmet">'
+      + '<button type="button" class="btn plava">Sačuvaj</button><button type="button" class="btn">Odustani</button>';
+    const [polje, sacuvaj, odustani] = forma.querySelectorAll('input, button');
+    polje.value = predmetGradiva(g);
+    li.querySelector('.dugmad').hidden = true;
+    li.append(forma);
+    polje.focus();
+    const potvrdi = () => {
+      const predmet = polje.value.trim();
+      const upis = izmeniPredmetGradiva(g.id, predmet);   // predmet se menja odmah, upis ide za njim
+      otvoreniFolderi.add(predmet);
+      prikaziSpilove();
+      upis.catch(e => poruka($('pdfPoruka'), e.message, 'err'));
+    };
+    sacuvaj.addEventListener('click', potvrdi);
+    polje.addEventListener('keydown', e => { if (e.key === 'Enter') potvrdi(); if (e.key === 'Escape') prikaziGradivo(); });
+    odustani.addEventListener('click', prikaziGradivo);
+  });
+  // Vlasnikovo gradivo briše samo vlasnik. Skripte iz ove knjige ostaju.
+  if (g.moje) dodaj(dugmeObrisi(() => {
+    obrisiGradivo(g.id).catch(e => poruka($('pdfPoruka'), e.message, 'err'));
+    prikaziGradivo();
+  }));
+  return li;
 }
 
 function skratiSpisak(brojevi) {
@@ -335,16 +384,19 @@ function formaSkripte() {
   if (!predlog.size && gradivo.length === 1) predlog.add(gradivo[0].id);
   const izabrano = gradivoSkripteRucno || predlog;
   $('skriptaGradivo').hidden = !gradivo.length;
-  $('skriptaGradivo').replaceChildren(...gradivo.map(g => {
-    const li = document.createElement('li');
-    li.innerHTML = '<label><input type="checkbox"><span></span></label>';
-    const c = li.querySelector('input');
-    c.value = g.id;
-    c.checked = izabrano.has(g.id);
-    const p = predmetGradiva(g);
-    li.querySelector('span').textContent = `${g.ime} (${broj(g.brojStrana)} str.${p ? ', ' + p : ''}${g.moje ? '' : ', od vlasnika aplikacije'})`;
-    return li;
-  }));
+  const grupe = poPredmetima(gradivo);
+  $('skriptaGradivo').replaceChildren(...grupe.flatMap(([predmet, knjige]) => [
+    ...(grupe.length > 1 || predmet ? [Object.assign(document.createElement('li'), { className: 'grupa', textContent: predmet || 'Bez predmeta' })] : []),
+    ...knjige.map(g => {
+      const li = document.createElement('li');
+      li.innerHTML = '<label><input type="checkbox"><span></span></label>';
+      const c = li.querySelector('input');
+      c.value = g.id;
+      c.checked = izabrano.has(g.id);
+      li.querySelector('span').textContent = `${g.ime} (${broj(g.brojStrana)} str.${g.moje ? '' : ', od vlasnika aplikacije'})`;
+      return li;
+    }),
+  ]));
   if (!nazivSkripteRucno) $('skriptaNaziv').value = nazivSkripte(skup);
   osveziSkriptuDugme();
 }

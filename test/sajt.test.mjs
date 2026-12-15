@@ -596,11 +596,11 @@ test('gradivo: PDF se sređuje i čuva (bez Claude-a), tekst se preuzima, brisan
   const { strana, greske, pitanja, kontekst } = await novaStrana(uspeh(1), { znakovaPoDokumentu: 100 });
   await spremiPdf(strana, 'sken.pdf');
   assert.match(await strana.textContent('#pdfPoruka'), /nema tekstualni sloj/);
-  assert.equal(await strana.locator('#gradivoLista > li').count(), 0);
+  assert.equal(await strana.locator('#gradivoLista li.stavka').count(), 0);
   await spremiPdf(strana);
   assert.equal(await strana.textContent('#pdfPoruka'), '„skripta“ je sačuvano u gradivu (7 str.). Izbačeno kao deo bez gradiva: „Literatura“.');
   await spremiPdf(strana);   // isti PDF drugi put: i dalje jedna stavka
-  assert.equal(await strana.locator('#gradivoLista > li').count(), 1);
+  assert.equal(await strana.locator('#gradivoLista li.stavka').count(), 1);
   assert.ok(Object.keys(await baza(strana)).filter(p => /\/gradivo\/knjige\/[^/]+\/tekst\//.test(p)).length > 3);   // tekst u više dokumenata
   assert.equal(pitanja.length, 0);
 
@@ -615,9 +615,9 @@ test('gradivo: PDF se sređuje i čuva (bez Claude-a), tekst se preuzima, brisan
   assert.doesNotMatch(txt.tekst, /Literatura/);
 
   await strana.click('#gradivoLista button:has-text("Obriši")');
-  assert.equal(await strana.locator('#gradivoLista > li').count(), 1);   // prvi klik samo pita
+  assert.equal(await strana.locator('#gradivoLista li.stavka').count(), 1);   // prvi klik samo pita
   await strana.click('#gradivoLista button:has-text("Potvrdi brisanje")');
-  assert.equal(await strana.locator('#gradivoLista > li').count(), 0);
+  assert.equal(await strana.locator('#gradivoLista li.stavka').count(), 0);
   await strana.waitForTimeout(100);
   assert.deepEqual(Object.keys(await baza(strana)).filter(p => p.includes('/gradivo/')), []);
   assert.deepEqual(greske, []);
@@ -648,7 +648,7 @@ test('skripta iz više knjiga: obe se čitaju redom, predmet prelazi na obe, kar
   assert.match(beleske[0], /Izvor: (skripta, Praktikum|Praktikum, skripta)/);
   assert.match(beleske[0], /## Fotosinteza[\s\S]*Mitohondrije su mesto ćelijskog disanja|Mitohondrije su mesto ćelijskog disanja[\s\S]*## Fotosinteza/);
   assert.match(await strana.textContent('#skripteLista'), /Skripta - Biologija\s*Biologija, odgovoreno 3 od 3, iz 2 knjige/);
-  assert.deepEqual((await strana.locator('#gradivoLista small').allTextContents()).map(t => t.split(',')[0]), ['Biologija', 'Biologija']);
+  assert.deepEqual(await strana.locator('#gradivoLista summary').allTextContents(), ['Biologija(2)']);   // predmet skripte prelazi na obe
 
   await napraviKartice(strana);
   await gotovo(strana);
@@ -995,7 +995,7 @@ test('rezervna kopija: sve (špilovi sa napretkom, gradivo, pitanja, skripte, pr
   assert.match(await drugi.strana.textContent('#spilovi'), /Biologija\s*Kartice - Biologija\s*3 kartice, za ponavljanje sada: 2/);   // napredak je prešao
   assert.match(await drugi.strana.textContent('#skupoviLista'), /Jun\s*Biologija, 3 pitanja/);
   assert.match(await drugi.strana.textContent('#skripteLista'), /kartice u špilu „Kartice - Biologija“/);   // veza skripte i špila ostaje
-  assert.match(await drugi.strana.textContent('#gradivoLista'), /skripta\s*Biologija, 7 str\./);
+  assert.match(await drugi.strana.textContent('#gradivoLista'), /Biologija\(1\)\s*skripta7 str\./);
   assert.deepEqual(await drugi.strana.locator('#predmetiLista option').evaluateAll(o => o.map(x => x.value)), ['Biologija']);
   await drugi.strana.setInputFiles('#kopijaUvoz', fajl);
   await drugi.strana.waitForFunction(() => document.querySelector('#spiloviPoruka').textContent.startsWith('Sve iz kopije'));
@@ -1199,6 +1199,39 @@ test('razmak: dugmad ispod spiska (Učitaj PDF, Dodaj iz fajla) nisu zalepljena 
     const razmak = await strana.$eval(lista, el => el.nextElementSibling.getBoundingClientRect().top - el.getBoundingClientRect().bottom);
     assert.ok(razmak >= 10, `${lista}: ${razmak}px`);
   }
+  assert.deepEqual(greske, []);
+  await kontekst.close();
+});
+
+test('gradivo u folderima po predmetu: predmet pri učitavanju, premeštanje, folderi u izboru za skriptu', async () => {
+  const druga = {
+    'deljeno/gradivo/knjige/k2': { ime: 'Praktikum', predmet: 'Hemija', brojStrana: 2, usteda: 0, upozorenje: '', izbaceno: [], sacuvano: 2, delova: 1 },
+    'deljeno/gradivo/knjige/k2/tekst/0': { tekst: '## Kiseline\nKiseline su…' },
+  };
+  const { strana, greske, kontekst } = await novaStrana(uspeh(1), { baza: druga });
+  await strana.fill('#gradivoPredmet', 'Biologija');
+  await spremiPdf(strana);
+  const folderi = () => strana.locator('#gradivoLista summary').allTextContents();
+  assert.deepEqual(await folderi(), ['Biologija(1)', 'Hemija(1)']);
+  assert.equal(await strana.$eval('#gradivoLista details:nth-child(1)', d => d.open), true);   // upravo učitano
+  assert.equal(await strana.$eval('#gradivoLista details:nth-child(2)', d => d.open), false);
+  assert.deepEqual(await strana.locator('#predmetiLista option').evaluateAll(o => o.map(x => x.value)), ['Biologija', 'Hemija']);
+  // Izbor gradiva za skriptu je po predmetima.
+  assert.deepEqual(await strana.locator('#skriptaGradivo li.grupa').allTextContents(), ['Biologija', 'Hemija']);
+
+  // Premeštanje: „Predmet“ → novi predmet → Sačuvaj.
+  await strana.click('#gradivoLista details:nth-child(1) button:has-text("Predmet")');
+  assert.equal(await strana.inputValue('#gradivoLista .premesti input'), 'Biologija');
+  await strana.fill('#gradivoLista .premesti input', 'Hemija');
+  await strana.click('#gradivoLista .premesti button:has-text("Sačuvaj")');
+  assert.deepEqual(await folderi(), ['Hemija(2)']);
+  assert.equal(await strana.$eval('#gradivoLista details', d => d.open), true);   // jedan folder je otvoren
+
+  // Predmet ostaje posle ponovnog otvaranja.
+  await strana.reload();
+  await strana.waitForSelector('#veza', { state: 'hidden' });
+  assert.deepEqual(await folderi(), ['Hemija(2)']);
+  assert.ok(Object.entries(await baza(strana)).some(([p, d]) => p.startsWith('deljeno/gradivo/knjige/') && !p.includes('/tekst/') && d.ime === 'skripta' && d.predmet === 'Hemija'));
   assert.deepEqual(greske, []);
   await kontekst.close();
 });
