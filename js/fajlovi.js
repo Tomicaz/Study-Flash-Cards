@@ -50,34 +50,78 @@ async function pdfTekstIliSlike(podaci) {
   }
 }
 
-// DOCX je ZIP; tekst je u word/document.xml. Čita se bez biblioteke: centralni direktorijum ZIP-a, pa „deflate“.
-export async function docxTekst(podaci) {
+// ---------- Word (.docx) ----------
+// DOCX je ZIP: tekst je u word/document.xml, a imena stilova u word/styles.xml. Čita se bez biblioteke: centralni
+// direktorijum ZIP-a, pa „deflate“ (DecompressionStream).
+
+async function izZipa(podaci, imena) {
   const v = new DataView(podaci);
   let kraj = podaci.byteLength - 22;
   while (kraj >= 0 && v.getUint32(kraj, true) !== 0x06054b50) kraj--;
   if (kraj < 0) throw new Error('Fajl nije ispravan .docx.');
+  const izlaz = {};
   let p = v.getUint32(kraj + 16, true);
   for (let i = v.getUint16(kraj + 10, true); i > 0; i--) {
     const metod = v.getUint16(p + 10, true), velicina = v.getUint32(p + 20, true);
     const duzImena = v.getUint16(p + 28, true), duzDodatka = v.getUint16(p + 30, true), duzKomentara = v.getUint16(p + 32, true);
     const lokalno = v.getUint32(p + 42, true);
-    if (new TextDecoder().decode(new Uint8Array(podaci, p + 46, duzImena)) === 'word/document.xml') {
+    const ime = new TextDecoder().decode(new Uint8Array(podaci, p + 46, duzImena));
+    if (imena.includes(ime)) {
       const pocetak = lokalno + 30 + v.getUint16(lokalno + 26, true) + v.getUint16(lokalno + 28, true);
       const sazeto = new Uint8Array(podaci, pocetak, velicina);
-      const xml = metod === 0 ? sazeto
+      const sadrzaj = metod === 0 ? sazeto
         : await new Response(new Blob([sazeto]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
-      return tekstIzWorda(new TextDecoder().decode(xml));
+      izlaz[ime] = new TextDecoder().decode(sadrzaj);
     }
     p += 46 + duzImena + duzDodatka + duzKomentara;
   }
-  throw new Error('U .docx fajlu nema teksta.');
+  return izlaz;
 }
 
-// Pasusi (w:p) iz document.xml, red po pasus; tab i prelom reda postaju razmak.
-function tekstIzWorda(xml) {
-  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-  const dok = new DOMParser().parseFromString(xml, 'application/xml');
-  return [...dok.getElementsByTagNameNS(W, 'p')].map(pasus => [...pasus.getElementsByTagNameNS(W, '*')]
-    .map(el => el.localName === 't' ? el.textContent : el.localName === 'tab' || el.localName === 'br' ? ' ' : '').join('').trim())
-    .filter(Boolean).join('\n');
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const wAtribut = (el, ime) => el?.getAttributeNS(W, ime) ?? el?.getAttribute(`w:${ime}`) ?? null;
+const dete = (el, ime) => [...(el?.children || [])].find(c => c.namespaceURI === W && c.localName === ime) || null;
+
+// DOCX → [{ tekst, naslov }]. Broj strana se ne čita: docProps/app.xml ga često nosi netačnog (iz šablona).
+// Naslovi: stilovi „heading 1–6“ i „Title“ (i lokalizovani, po nivou u sadržaju), ili pasus sa nivoom u sadržaju.
+// Nabrajanja dobijaju „- “, red tabele postaje jedan red „ćelija | ćelija“; sadržaj (stilovi „toc“) se preskače.
+export async function docxPasusi(podaci) {
+  const fajlovi = await izZipa(podaci, ['word/document.xml', 'word/styles.xml']);
+  if (!fajlovi['word/document.xml']) throw new Error('U .docx fajlu nema teksta.');
+  const xml = t => new DOMParser().parseFromString(t, 'application/xml');
+  const naslovi = new Set(), sadrzaj = new Set(), liste = new Set();
+  if (fajlovi['word/styles.xml']) {
+    for (const st of xml(fajlovi['word/styles.xml']).getElementsByTagNameNS(W, 'style')) {
+      const id = wAtribut(st, 'styleId'), ime = (wAtribut(dete(st, 'name'), 'val') || '').toLowerCase();
+      const nivo = wAtribut(dete(dete(st, 'pPr'), 'outlineLvl'), 'val');
+      if (/^(heading [1-6]|title)$/.test(ime) || (nivo !== null && Number(nivo) < 6)) naslovi.add(id);
+      if (/^toc/.test(ime)) sadrzaj.add(id);
+      if (dete(dete(st, 'pPr'), 'numPr') || /^list (bullet|number)/.test(ime)) liste.add(id);
+    }
+  }
+  const tekstPasusa = p => [...p.getElementsByTagNameNS(W, '*')]
+    .map(el => el.localName === 't' ? el.textContent : el.localName === 'tab' || el.localName === 'br' ? ' ' : '').join('').replace(/\s+/g, ' ').trim();
+  const pasusi = [];
+  const telo = dete(xml(fajlovi['word/document.xml']).documentElement, 'body');
+  for (const el of telo?.children || []) {
+    if (el.localName === 'p') {
+      const pPr = dete(el, 'pPr'), stil = wAtribut(dete(pPr, 'pStyle'), 'val');
+      const tekst = tekstPasusa(el);
+      if (!tekst || sadrzaj.has(stil)) continue;
+      const naslov = naslovi.has(stil) || (wAtribut(dete(pPr, 'outlineLvl'), 'val') ?? 9) < 6;
+      pasusi.push({ naslov, tekst: !naslov && (dete(pPr, 'numPr') || liste.has(stil)) ? '- ' + tekst : tekst });
+    } else if (el.localName === 'tbl') {
+      for (const red of el.getElementsByTagNameNS(W, 'tr')) {
+        const celije = [...red.children].filter(c => c.localName === 'tc')
+          .map(c => [...c.getElementsByTagNameNS(W, 'p')].map(tekstPasusa).filter(Boolean).join(' ')).filter(Boolean);
+        if (celije.length) pasusi.push({ naslov: false, tekst: celije.join(' | ') });
+      }
+    }
+  }
+  return pasusi;
+}
+
+// Za ispitna pitanja: običan tekst, pasus po red.
+export async function docxTekst(podaci) {
+  return (await docxPasusi(podaci)).map(p => p.tekst).join('\n');
 }

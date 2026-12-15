@@ -14,7 +14,8 @@ js/app.js           tok: veza sa Claude-om → gradivo → ispitna pitanja → s
 js/tekst.js         čitanje i sređivanje teksta iz PDF-a, provera OCR-a, podela na delove (bez DOM-a; testira se u Node-u)
 js/claude.js        modeli, uputstva Claude-u (beleške i odgovori skripte, kartice iz skripte, izdvajanje pitanja),
                     poziv Claude-a (sample), čitanje JSON-a, poruke o greškama na srpskom
-js/fajlovi.js       ispitna pitanja iz fajla: tekst iz PDF/DOCX/TXT (DOCX bez biblioteke), slike i skeniran PDF kao slike
+js/fajlovi.js       fajlovi: Word (.docx) u pasuse sa naslovima, nabrajanjima i tabelama (bez biblioteke); ispitna pitanja
+                    iz PDF/DOCX/TXT, slike i skeniran PDF kao slike
 js/ucenje.js        ponavljanje u razmacima (SM-2, kao Anki)
 js/skladiste.js     baza artifakta (db) ili browser (gost), CSV, rezervna kopija; opis baze na vrhu fajla
 js/lokalna-baza.js  baza u browseru (IndexedDB) za goste, isti interfejs kao db
@@ -35,12 +36,16 @@ funkcije imaju komentar šta rade.
 Strana ima četiri kartice na rasklapanje, kao u Fakturama. Otvorena je jedna (na početku Gradivo, a kad ima špilova
 Špilovi); naslov pokazuje koliko čega ima.
 
-1. **Gradivo.** Korisnik učita PDF knjige ili skripte. Tekst se čita **u browseru** (pdf.js), bez slanja fajla bilo
+1. **Gradivo.** Korisnik učita PDF ili Word (.docx) knjige ili skripte, i više fajlova odjednom (redom; loš fajl ne
+   zaustavlja ostale). Tekst se čita **u browseru** (pdf.js), bez slanja fajla bilo
    kome, i sređuje da troši što manje: uklanjaju se zaglavlja, podnožja, brojevi strana i tačkice iz sadržaja, spajaju
    se reči rastavljene crticom i pasusi preko granice strane, ligature postaju obična slova, a naslovi dobijaju „## “.
    Delovi bez gradiva (literatura, indeks, registar, sadržaj, spisak slika, o autoru…) se izbacuju i prijavljuju. PDF
    bez tekstualnog sloja (sken bez OCR-a) se odbija, uz spisak praznih strana. Sređen tekst se čuva u gradivu, pa se
    posle bira sa spiska, bez PDF-a („Tekst“ ga preuzima). Namerno nije na GitHub-u: ovaj repozitorijum je javan.
+   Word se čita bez biblioteke (ZIP + XML): naslovi po stilu („heading 1–6“, „Title“, nivo u sadržaju) dobijaju
+   „## “, nabrajanja „- “, red tabele postaje „ćelija | ćelija“, automatski sadržaj se preskače, a delovi bez gradiva
+   se izbacuju kao kod PDF-a. Word nema pouzdan broj strana, pa u spisku piše samo „Word“.
    Gradivo je u **folderima po predmetu**: predmet se upiše pre učitavanja PDF-a, a „Predmet“ kod knjige je premešta.
    Staro gradivo bez upisanog predmeta ide u folder predmeta skripte napravljene iz njega, inače u „Bez predmeta“.
    Otvoren je folder u koji je upravo učitan PDF i oni koje je korisnik otvorio; kad je folder jedan, otvoren je.

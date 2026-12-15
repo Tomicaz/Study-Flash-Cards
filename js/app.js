@@ -1,9 +1,9 @@
 // Tok aplikacije: PDF → gradivo (sređen tekst) → skripta za ispitna pitanja (iz jedne ili više knjiga) → kartice iz
 // skripte → učenje. Aplikacija radi kao artifakt na claude.ai: Claude-a pita kroz mogućnost „sample“, sve čuva u bazi
 // artifakta („db“), a fajlove daje kroz „downloads“. Otvorena bilo gde drugde (npr. GitHub Pages) samo upućuje na Claude.
-import { ocistiDokument, proveraOcr, podeliNaDelove, procenaTokena } from './tekst.js';
+import { ocistiDokument, sastaviTekst, proveraOcr, podeliNaDelove, procenaTokena } from './tekst.js';
 import { MODELI, model, karticeIzSkripte, izvuciPitanja, izvodZaDeo, napisiOdgovor, GreskaClaude } from './claude.js';
-import { procitajFajlove } from './fajlovi.js';
+import { procitajFajlove, docxPasusi } from './fajlovi.js';
 import { pdfPitanja, pdfSkripta } from './pdf-izvoz.js';
 import { porukaZaCet, procitajDopunu } from './most.js';
 import { novaKartica, oceni, redZaUcenje, opisRazmaka, OCENE } from './ucenje.js';
@@ -124,59 +124,84 @@ izborModela.addEventListener('change', () => { try { localStorage.setItem('fk-mo
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
 
+// Jedan ili više fajlova odjednom (PDF i Word), redom; greška u jednom ne zaustavlja ostale.
 $('pdf').addEventListener('change', async e => {
-  const fajl = e.target.files[0];
+  const fajlovi = [...e.target.files];
   e.target.value = '';
-  if (!fajl) return;
-  poruka($('pdfPoruka'), 'Čitam PDF…');
+  if (!fajlovi.length) return;
+  const predmet = $('gradivoPredmet').value.trim();
   const napredak = $('citanjeNapredak');
   napredak.hidden = false;
-  napredak.removeAttribute('value');
-  try {
-    const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await fajl.arrayBuffer()), isEvalSupported: false }).promise;
-    const strane = [];
-    let sirovo = 0;   // znakova pre sređivanja
-    napredak.max = pdf.numPages;
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const strana = await pdf.getPage(i);
-      const sadrzaj = await strana.getTextContent();
-      strane.push(sadrzaj.items);
-      sirovo += sadrzaj.items.reduce((n, it) => n + (it.str?.length || 0) + 1, 0);
-      strana.cleanup();
-      napredak.value = i;
-      if (i % 20 === 0) poruka($('pdfPoruka'), `Čitam PDF… strana ${i} od ${pdf.numPages}`);
+  const sacuvano = [], neuspelo = [], upozorenja = [];
+  for (const [n, fajl] of fajlovi.entries()) {
+    const redom = fajlovi.length > 1 ? ` (${n + 1} od ${fajlovi.length})` : '';
+    poruka($('pdfPoruka'), `Čitam „${fajl.name}“${redom}…`);
+    napredak.removeAttribute('value');
+    try {
+      const ime = fajl.name.toLowerCase();
+      const { tekst, opis } = /\.docx$/.test(ime) ? await procitajWord(fajl)
+        : /\.pdf$/.test(ime) || fajl.type === 'application/pdf' ? await procitajPdf(fajl, napredak, redom)
+        : (() => { throw new Error(/\.doc$/.test(ime) ? 'stari Word format (.doc); sačuvaj ga kao .docx ili PDF' : 'podržani su PDF i Word (.docx)'); })();
+      opis.predmet = predmet;
+      poruka($('pdfPoruka'), `Čuvam „${opis.ime}“ u gradivu${redom}…`);
+      const id = otisak(tekst);
+      await sacuvajGradivo(id, tekst, opis);
+      otvoreniFolderi.add(predmetGradiva(svoGradivo().find(g => g.id === id) || opis));
+      sacuvano.push(`„${opis.ime}“ (${opisFajla(opis)})`);
+      if (opis.izbaceno.length) upozorenja.push(`Iz „${opis.ime}“ izbačeno kao deo bez gradiva: ${opis.izbaceno.map(d => `„${d.naslov}“`).join(', ')}.`);
+      if (opis.upozorenje) upozorenja.push(`„${opis.ime}“: ${opis.upozorenje}`);
+      prikaziSpilove();   // i spisak predmeta
+    } catch (greska) {
+      neuspelo.push(`„${fajl.name}“: ${greska instanceof GreskaSkladista ? 'nije sačuvano, ' + greska.message
+        : greska?.name === 'PasswordException' ? 'PDF je zaštićen lozinkom; sačuvaj ga bez zaštite' : greska?.message || greska}`);
     }
-    await pdf.destroy();
-    const rez = ocistiDokument(strane);
-    const ocr = proveraOcr(rez);
-    if (!ocr.ok) { poruka($('pdfPoruka'), ocr.razlog, 'err'); return; }
-    const opis = {
-      ime: fajl.name.replace(/\.pdf$/i, ''),
-      predmet: $('gradivoPredmet').value.trim(),
-      brojStrana: rez.brojStrana,
-      usteda: Math.max(0, Math.round((1 - rez.tekst.length / Math.max(1, sirovo)) * 100)),
-      upozorenje: rez.prazneStrane.length
-        ? `Strane bez teksta (preskočene): ${skratiSpisak(rez.prazneStrane)}. Ako na njima ima gradiva, PDF nije potpuno OCR-ovan.`
-        : '',
-      izbaceno: rez.izbaceno,
-    };
-    poruka($('pdfPoruka'), 'Čuvam u gradivu…');
-    const id = otisak(rez.tekst);
-    await sacuvajGradivo(id, rez.tekst, opis);
-    otvoreniFolderi.add(predmetGradiva(svoGradivo().find(g => g.id === id) || opis));
-    prikaziSpilove();   // i spisak predmeta
-    const izbaceno = opis.izbaceno.length
-      ? ` Izbačeno kao deo bez gradiva: ${opis.izbaceno.map(d => `„${d.naslov}“`).join(', ')}.` : '';
-    poruka($('pdfPoruka'), `„${opis.ime}“ je sačuvano u gradivu (${broj(opis.brojStrana)} str.).${izbaceno}${opis.upozorenje ? ' ' + opis.upozorenje : ''}`,
-      opis.upozorenje ? 'warn' : 'ok');
-  } catch (greska) {
-    const lozinka = greska?.name === 'PasswordException';
-    poruka($('pdfPoruka'), lozinka ? 'PDF je zaštićen lozinkom. Sačuvaj ga bez zaštite pa pokušaj ponovo.'
-      : greska instanceof GreskaSkladista ? `Gradivo nije sačuvano: ${greska.message}` : `PDF ne može da se pročita: ${greska?.message || greska}`, 'err');
-  } finally {
-    napredak.hidden = true;
   }
+  napredak.hidden = true;
+  const delovi = [
+    sacuvano.length ? `Sačuvano u gradivu${predmet ? ` (${predmet})` : ''}: ${sacuvano.join(', ')}.` : '',
+    ...upozorenja,
+    neuspelo.length ? `Nije učitano: ${neuspelo.join('; ')}.` : '',
+  ].filter(Boolean);
+  poruka($('pdfPoruka'), delovi.join(' '), neuspelo.length ? (sacuvano.length ? 'warn' : 'err') : upozorenja.some(u => !u.startsWith('Iz ')) ? 'warn' : 'ok');
 });
+
+// „7 str.“ za PDF, „Word“ za Word (Word nema pouzdan broj strana).
+const opisFajla = g => g.vrsta === 'word' ? 'Word' : `${broj(g.brojStrana)} str.`;
+
+async function procitajPdf(fajl, napredak, redom) {
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await fajl.arrayBuffer()), isEvalSupported: false }).promise;
+  const strane = [];
+  let sirovo = 0;   // znakova pre sređivanja
+  napredak.max = pdf.numPages;
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const strana = await pdf.getPage(i);
+    const sadrzaj = await strana.getTextContent();
+    strane.push(sadrzaj.items);
+    sirovo += sadrzaj.items.reduce((n, it) => n + (it.str?.length || 0) + 1, 0);
+    strana.cleanup();
+    napredak.value = i;
+    if (i % 20 === 0) poruka($('pdfPoruka'), `Čitam „${fajl.name}“${redom}… strana ${i} od ${pdf.numPages}`);
+  }
+  await pdf.destroy();
+  const rez = ocistiDokument(strane);
+  const ocr = proveraOcr(rez);
+  if (!ocr.ok) throw new Error(ocr.razlog);
+  return { tekst: rez.tekst, opis: {
+    ime: fajl.name.replace(/\.pdf$/i, ''), vrsta: 'pdf',
+    brojStrana: rez.brojStrana,
+    usteda: Math.max(0, Math.round((1 - rez.tekst.length / Math.max(1, sirovo)) * 100)),
+    upozorenje: rez.prazneStrane.length
+      ? `strane bez teksta (preskočene): ${skratiSpisak(rez.prazneStrane)}. Ako na njima ima gradiva, PDF nije potpuno OCR-ovan.`
+      : '',
+    izbaceno: rez.izbaceno,
+  } };
+}
+
+async function procitajWord(fajl) {
+  const { tekst, izbaceno } = sastaviTekst(await docxPasusi(await fajl.arrayBuffer()));
+  if (!tekst.trim()) throw new Error('u Word fajlu nema teksta');
+  return { tekst, opis: { ime: fajl.name.replace(/\.docx$/i, ''), vrsta: 'word', brojStrana: null, usteda: 0, upozorenje: '', izbaceno } };
+}
 
 // Predmet knjige: upisan uz knjigu; za staro gradivo bez njega, iz skripte (ili starog špila) napravljene iz nje.
 const predmetGradiva = g => g.predmet || sveSkripte().find(sk => sk.predmet && sk.gradivo?.some(k => k.id === g.id))?.predmet
@@ -215,7 +240,7 @@ function prikaziGradivo() {
 function redGradiva(g) {
   const datum = new Date(g.sacuvano).toLocaleDateString('sr-RS');
   const { li, dugme, dodaj } = stavka(g.ime,
-    `${broj(g.brojStrana)} str., sačuvano ${datum}${g.moje ? '' : ', od vlasnika aplikacije'}`);
+    `${opisFajla(g)}, sačuvano ${datum}${g.moje ? '' : ', od vlasnika aplikacije'}`);
   // Sređen tekst, da se proveri šta Claude dobija.
   if (downloads) dugme('Tekst', '', async b => {
     b.disabled = true;
@@ -393,7 +418,7 @@ function formaSkripte() {
       const c = li.querySelector('input');
       c.value = g.id;
       c.checked = izabrano.has(g.id);
-      li.querySelector('span').textContent = `${g.ime} (${broj(g.brojStrana)} str.${g.moje ? '' : ', od vlasnika aplikacije'})`;
+      li.querySelector('span').textContent = `${g.ime} (${opisFajla(g)}${g.moje ? '' : ', od vlasnika aplikacije'})`;
       return li;
     }),
   ]));
